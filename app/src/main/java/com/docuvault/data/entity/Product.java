@@ -12,12 +12,14 @@ public class Product {
     public String model;
     public String purchaseDate;
     public String warrantyExpiry;
+    @NonNull public String warrantyReminderTime;
     public long familyMemberId;
 
     public Product(@NonNull String name, String brand, String model, String purchaseDate,
-                   String warrantyExpiry, long familyMemberId) {
+                   String warrantyExpiry, @NonNull String warrantyReminderTime, long familyMemberId) {
         this.name = name; this.brand = brand; this.model = model;
         this.purchaseDate = purchaseDate; this.warrantyExpiry = warrantyExpiry;
+        this.warrantyReminderTime = warrantyReminderTime;
         this.familyMemberId = familyMemberId;
     }
 }
