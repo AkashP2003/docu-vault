@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.DocuVault" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#A9C7E0</item>
+        <item name="colorOnPrimary">#102B43</item>
+        <item name="colorSecondary">#8BD0C8</item>
+        <item name="android:statusBarColor">#101820</item>
+        <item name="android:navigationBarColor">#101820</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#101820</item>
+    </style>
+</resources>

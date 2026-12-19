@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">DocuVault</string>
+    <string name="home">Home</string>
+    <string name="documents">Documents</string>
+    <string name="warranties">Warranties</string>
+    <string name="reminders">Reminders</string>
+    <string name="settings">Settings</string>
+</resources>

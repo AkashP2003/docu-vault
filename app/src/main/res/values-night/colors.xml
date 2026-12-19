@@ -1,0 +1,14 @@
+<resources>
+    <color name="navy">#A9C7E0</color>
+    <color name="navy_dark">#D8EAF7</color>
+    <color name="teal">#8BD0C8</color>
+    <color name="canvas">#101820</color>
+    <color name="surface">#18232D</color>
+    <color name="ink">#E8EEF2</color>
+    <color name="muted">#AAB7C1</color>
+    <color name="line">#2A3945</color>
+    <color name="amber">#F2BD72</color>
+    <color name="amber_soft">#49351D</color>
+    <color name="blue_soft">#243746</color>
+    <color name="teal_soft">#1D3938</color>
+</resources>

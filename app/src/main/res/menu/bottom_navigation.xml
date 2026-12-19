@@ -1,0 +1,7 @@
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/nav_home" android:icon="@drawable/ic_home" android:title="@string/home" />
+    <item android:id="@+id/nav_documents" android:icon="@drawable/ic_document" android:title="@string/documents" />
+    <item android:id="@+id/nav_warranties" android:icon="@drawable/ic_warranty" android:title="@string/warranties" />
+    <item android:id="@+id/nav_reminders" android:icon="@drawable/ic_bell" android:title="@string/reminders" />
+    <item android:id="@+id/nav_settings" android:icon="@drawable/ic_settings" android:title="@string/settings" />
+</menu>
