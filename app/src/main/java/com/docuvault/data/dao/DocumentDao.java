@@ -16,4 +16,6 @@ public interface DocumentDao {
     @Update void update(Document document);
     @Query("DELETE FROM documents WHERE id = :id") void delete(long id);
     @Query("UPDATE documents SET favorite = :favorite WHERE id = :id") void setFavorite(long id, boolean favorite);
+    @Query("UPDATE documents SET category = :newName WHERE category = :oldName") void renameCategory(String oldName,String newName);
+    @Query("UPDATE documents SET category = 'Personal' WHERE category = :oldName") void moveCategoryToPersonal(String oldName);
 }

@@ -11,7 +11,7 @@
                     <ImageView android:layout_width="46dp" android:layout_height="46dp" android:background="@drawable/bg_brand" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_vault" android:contentDescription="DocuVault logo" />
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingStart="11dp">
                         <TextView android:text="DocuVault" android:textColor="@color/ink" android:textSize="18sp" android:textStyle="bold" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-                        <TextView android:text="Your family, all in one place" android:textColor="@color/muted" android:textSize="12sp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <TextView android:text="@string/home_tagline" android:textColor="@color/muted" android:textSize="12sp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
                     </LinearLayout>
                     <com.google.android.material.button.MaterialButton android:id="@+id/memberButton" style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="wrap_content" android:layout_height="40dp" android:text="Everyone" android:textSize="12sp" android:minWidth="0dp" android:paddingHorizontal="12dp" app:icon="@drawable/ic_member" app:iconSize="18dp" />
                 </LinearLayout>
@@ -29,10 +29,10 @@
                 </LinearLayout>
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="12dp">
                     <com.google.android.material.card.MaterialCardView android:id="@+id/addDocumentCard" style="@style/ActionCard" android:layout_width="0dp" android:layout_height="100dp" android:layout_weight="1" android:layout_marginEnd="7dp">
-                        <LinearLayout style="@style/ActionCardContent"><ImageView style="@style/ActionIcon" android:src="@drawable/ic_add" android:background="@drawable/bg_icon_teal"/><TextView style="@style/ActionLabel" android:text="Add document"/></LinearLayout>
+                        <LinearLayout style="@style/ActionCardContent"><ImageView style="@style/ActionIcon" android:src="@drawable/ic_add" android:background="@drawable/bg_icon_teal" android:tint="@color/surface"/><TextView style="@style/ActionLabel" android:text="Add document"/></LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
                     <com.google.android.material.card.MaterialCardView android:id="@+id/scanDocumentCard" style="@style/ActionCard" android:layout_width="0dp" android:layout_height="100dp" android:layout_weight="1" android:layout_marginStart="7dp">
-                        <LinearLayout style="@style/ActionCardContent"><ImageView style="@style/ActionIcon" android:src="@drawable/ic_scan" android:background="@drawable/bg_icon_blue"/><TextView style="@style/ActionLabel" android:text="Scan document"/></LinearLayout>
+                        <LinearLayout style="@style/ActionCardContent"><ImageView style="@style/ActionIcon" android:src="@drawable/ic_scan" android:background="@drawable/bg_icon_blue" android:tint="@color/icon_foreground"/><TextView style="@style/ActionLabel" android:text="Scan document"/></LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
                 </LinearLayout>
 
@@ -43,7 +43,7 @@
 
                 <com.google.android.material.card.MaterialCardView android:id="@+id/homeReminderCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" app:cardBackgroundColor="@color/surface" app:cardCornerRadius="20dp" app:strokeColor="@color/line" app:strokeWidth="1dp" app:cardElevation="0dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:padding="22dp">
-                        <ImageView android:layout_width="42dp" android:layout_height="42dp" android:padding="10dp" android:background="@drawable/bg_icon_amber" android:src="@drawable/ic_calendar" android:contentDescription="Calendar" />
+                        <ImageView android:layout_width="42dp" android:layout_height="42dp" android:padding="10dp" android:background="@drawable/bg_icon_amber" android:src="@drawable/ic_calendar" android:tint="@color/icon_foreground" android:contentDescription="Calendar" />
                         <TextView android:id="@+id/homeReminderTitle" android:text="You’re all caught up" android:textColor="@color/ink" android:textSize="15sp" android:textStyle="bold" android:layout_marginTop="12dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
                         <TextView android:id="@+id/homeReminderSubtitle" android:text="Expiry reminders will appear here." android:textColor="@color/muted" android:textSize="13sp" android:layout_marginTop="4dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
                     </LinearLayout>
@@ -52,7 +52,7 @@
                 <TextView android:text="Recently added" android:textColor="@color/ink" android:textSize="17sp" android:textStyle="bold" android:layout_marginTop="26dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
                 <com.google.android.material.card.MaterialCardView android:id="@+id/homeRecentCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" app:cardBackgroundColor="@color/surface" app:cardCornerRadius="20dp" app:strokeColor="@color/line" app:strokeWidth="1dp" app:cardElevation="0dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:padding="22dp">
-                        <ImageView android:layout_width="42dp" android:layout_height="42dp" android:padding="10dp" android:background="@drawable/bg_icon_blue" android:src="@drawable/ic_document" android:contentDescription="Documents" />
+                        <ImageView android:layout_width="42dp" android:layout_height="42dp" android:padding="10dp" android:background="@drawable/bg_icon_blue" android:src="@drawable/ic_document" android:tint="@color/icon_foreground" android:contentDescription="Documents" />
                         <TextView android:id="@+id/recentEmptyTitle" android:text="Your documents start here" android:textColor="@color/ink" android:textSize="15sp" android:textStyle="bold" android:layout_marginTop="12dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
                         <TextView android:id="@+id/recentEmptySubtitle" android:text="Add a document to keep it close and easy to find." android:textColor="@color/muted" android:textSize="13sp" android:gravity="center" android:layout_marginTop="4dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
                     </LinearLayout>

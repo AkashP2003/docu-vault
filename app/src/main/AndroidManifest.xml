@@ -6,6 +6,7 @@
         android:label="DocuVault"
         android:theme="@style/Theme.DocuVault"
         android:supportsRtl="true">
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
@@ -15,6 +16,7 @@
         </provider>
         <receiver android:name=".ReminderReceiver" android:exported="false" />
         <activity android:name=".CropActivity" android:exported="false" android:screenOrientation="fullSensor" />
+        <activity android:name=".DocumentPreviewActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

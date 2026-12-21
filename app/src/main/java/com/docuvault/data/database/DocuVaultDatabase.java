@@ -15,10 +15,12 @@ import com.docuvault.data.entity.Reminder;
 import com.docuvault.data.dao.DocumentDao;
 import com.docuvault.data.dao.ProductDao;
 import com.docuvault.data.dao.ReminderDao;
+import com.docuvault.data.dao.DocumentCategoryDao;
+import com.docuvault.data.entity.DocumentCategory;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-@Database(entities = {FamilyMember.class, Document.class, Product.class, Reminder.class}, version = 4, exportSchema = true)
+@Database(entities = {FamilyMember.class, Document.class, Product.class, Reminder.class, DocumentCategory.class}, version = 5, exportSchema = true)
 public abstract class DocuVaultDatabase extends RoomDatabase {
     private static volatile DocuVaultDatabase instance;
     public static final ExecutorService DATABASE_EXECUTOR = Executors.newFixedThreadPool(2);
@@ -27,6 +29,7 @@ public abstract class DocuVaultDatabase extends RoomDatabase {
     public abstract DocumentDao documentDao();
     public abstract ProductDao productDao();
     public abstract ReminderDao reminderDao();
+    public abstract DocumentCategoryDao documentCategoryDao();
 
     public static DocuVaultDatabase getInstance(Context context) {
         if (instance == null) {
@@ -52,6 +55,13 @@ public abstract class DocuVaultDatabase extends RoomDatabase {
                                     db.execSQL("UPDATE `products` SET `familyMemberId` = COALESCE((SELECT `id` FROM `family_members` WHERE `name` = 'My Documents' LIMIT 1), 0) WHERE `familyMemberId` = 0");
                                     db.execSQL("UPDATE `reminders` SET `familyMemberId` = COALESCE((SELECT `id` FROM `family_members` WHERE `name` = 'My Documents' LIMIT 1), 0) WHERE `familyMemberId` = 0");
                                 }
+                            }, new Migration(4, 5) {
+                                @Override public void migrate(@NonNull SupportSQLiteDatabase db) {
+                                    db.execSQL("CREATE TABLE IF NOT EXISTS `document_categories` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL)");
+                                    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_document_categories_name` ON `document_categories` (`name`)");
+                                    db.execSQL("INSERT OR IGNORE INTO `document_categories` (`name`) VALUES ('Personal')");
+                                    db.execSQL("INSERT OR IGNORE INTO `document_categories` (`name`) SELECT DISTINCT `category` FROM `documents`");
+                                }
                             })
                             .addCallback(new Callback() {
                                 @Override
@@ -59,6 +69,7 @@ public abstract class DocuVaultDatabase extends RoomDatabase {
                                     super.onCreate(db);
                                     DATABASE_EXECUTOR.execute(() -> getInstance(context)
                                             .familyMemberDao().insert(new FamilyMember("My Documents", System.currentTimeMillis())));
+                                    DATABASE_EXECUTOR.execute(() -> getInstance(context).documentCategoryDao().insert(new DocumentCategory("Personal")));
                                 }
                             })
                             .build();

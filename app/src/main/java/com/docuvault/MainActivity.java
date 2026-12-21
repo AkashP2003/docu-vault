@@ -17,7 +17,6 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -37,6 +36,7 @@ import androidx.lifecycle.ViewModelProvider;
 import com.docuvault.data.dao.DocumentDao;
 import com.docuvault.data.database.DocuVaultDatabase;
 import com.docuvault.data.entity.Document;
+import com.docuvault.data.entity.DocumentCategory;
 import com.docuvault.data.entity.FamilyMember;
 import com.docuvault.data.entity.Product;
 import com.docuvault.data.entity.Reminder;
@@ -73,6 +73,8 @@ public class MainActivity extends AppCompatActivity {
     private List<Document> documents = new ArrayList<>();
     private List<Product> products = new ArrayList<>();
     private List<Reminder> reminders = new ArrayList<>();
+    private List<DocumentCategory> categories = new ArrayList<>();
+    private String selectedCategory = "All";
     private long selectedMemberId;
     private MaterialButton memberButton;
     private FrameLayout contentContainer;
@@ -81,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
     private EditText documentSearch;
     private Uri cameraOutputUri;
     private String cameraRelativePath;
+    private boolean documentsLoaded,productsLoaded,remindersLoaded;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -105,20 +108,24 @@ public class MainActivity extends AppCompatActivity {
         });
         database.documentDao().observeAll().observe(this, value -> {
             documents = value == null ? new ArrayList<>() : value;
+            documentsLoaded=true;rescheduleAlarmsAfterLoad();
             updateDashboardCounts();
             if (isScreen("documents")) renderDocuments();
             if (isScreen("home")) renderHomeRecent();
         });
         database.productDao().observeAll().observe(this, value -> {
             products = value == null ? new ArrayList<>() : value;
+            productsLoaded=true;rescheduleAlarmsAfterLoad();
             updateDashboardCounts();
             if (isScreen("warranties")) renderWarranties();
         });
         database.reminderDao().observeAll().observe(this, value -> {
             reminders = value == null ? new ArrayList<>() : value;
+            remindersLoaded=true;rescheduleAlarmsAfterLoad();
             if (isScreen("reminders")) renderReminders();
             if (isScreen("home")) renderHomeReminders();
         });
+        database.documentCategoryDao().observeAll().observe(this,value->{categories=value==null?new ArrayList<>():value;if(isScreen("documents"))renderDocuments();if(isScreen("settings"))renderSettings();});
         memberButton.setOnClickListener(view -> showFamilyPicker());
         findViewById(R.id.addDocumentCard).setOnClickListener(view -> chooseDocument());
         findViewById(R.id.scanDocumentCard).setOnClickListener(view -> scanDocument());
@@ -181,6 +188,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout actions = horizontal();
         MaterialButton add = button("Add document");
         add.setIcon(ContextCompat.getDrawable(this, R.drawable.ic_add));
+        add.setIconSize(dp(18)); add.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START); add.setIconPadding(dp(6)); add.setTextSize(12); add.setMaxLines(1); add.setPadding(dp(5),0,dp(5),0); add.setInsetTop(0); add.setInsetBottom(0);
         add.setOnClickListener(v -> chooseDocument());
         actions.addView(add, new LinearLayout.LayoutParams(0, -2, 1));
         MaterialButton scan = button("Scan");
@@ -202,6 +210,13 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, dp(52));
         searchLp.topMargin = dp(14);
         page.addView(documentSearch, searchLp);
+        android.widget.HorizontalScrollView categoryScroll=new android.widget.HorizontalScrollView(this);
+        categoryScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout categoryStrip=new LinearLayout(this);categoryStrip.setGravity(Gravity.CENTER_VERTICAL);categoryStrip.setOrientation(LinearLayout.HORIZONTAL);
+        categoryScroll.addView(categoryStrip,new android.widget.HorizontalScrollView.LayoutParams(-2,dp(56)));
+        LinearLayout.LayoutParams categoryLp=new LinearLayout.LayoutParams(-1,dp(60));categoryLp.topMargin=dp(5);page.addView(categoryScroll,categoryLp);
+        addCategoryChip(categoryStrip,"All");for(DocumentCategory category:categories)addCategoryChip(categoryStrip,category.name);
+        if(categories.size()>2){TextView swipeHint=text("→",19,true,R.color.muted);swipeHint.setGravity(Gravity.CENTER);swipeHint.setPadding(dp(8),0,dp(2),0);categoryStrip.addView(swipeHint,new LinearLayout.LayoutParams(dp(32),dp(42)));}
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         page.addView(list);
@@ -219,6 +234,7 @@ public class MainActivity extends AppCompatActivity {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         for (Document doc : documents) {
             if (selectedMemberId != 0 && doc.familyMemberId != selectedMemberId) continue;
+            if(!"All".equals(selectedCategory)&&!selectedCategory.equalsIgnoreCase(doc.category))continue;
             String value = (doc.title + " " + doc.category + " " + (doc.notes == null ? "" : doc.notes)).toLowerCase(Locale.ROOT);
             if (!value.contains(q)) continue;
             list.addView(documentRow(doc)); shown++;
@@ -226,13 +242,25 @@ public class MainActivity extends AppCompatActivity {
         if (shown == 0) list.addView(emptyState(q.isEmpty() ? "No documents yet" : "No matching documents", "Add a PDF or image to keep it safely on this device."));
     }
 
+    private void addCategoryChip(LinearLayout row,String name){
+        MaterialButton chip=new MaterialButton(this,null,com.google.android.material.R.attr.borderlessButtonStyle);
+        chip.setText(name);chip.setTextSize(12);chip.setAllCaps(false);chip.setIcon(ContextCompat.getDrawable(this,categoryIcon(name)));chip.setIconSize(dp(17));chip.setIconPadding(dp(5));
+        if(name.equalsIgnoreCase(selectedCategory)){chip.setTextColor(ContextCompat.getColor(this,R.color.surface));chip.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.navy)));}
+        else chip.setTextColor(ContextCompat.getColor(this,R.color.ink));
+        chip.setIconTint(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,name.equalsIgnoreCase(selectedCategory)?R.color.surface:R.color.icon_foreground)));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(42));lp.rightMargin=dp(5);row.addView(chip,lp);
+        chip.setOnClickListener(v->{selectedCategory=name;if(isScreen("documents"))renderDocuments();});
+    }
+    private int categoryIcon(String name){String n=name.toLowerCase(Locale.ROOT);if(n.equals("all"))return R.drawable.ic_document;if(n.contains("personal"))return R.drawable.ic_member;if(n.contains("bike")||n.contains("vehicle")||n.contains("car"))return R.drawable.ic_warranty;if(n.contains("mark")||n.contains("school")||n.contains("education"))return R.drawable.ic_document;return R.drawable.ic_folder;}
+
     private View documentRow(Document doc) {
         MaterialCardView card = card();
         LinearLayout box = new LinearLayout(this);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(14), dp(10), dp(8), dp(10));
         ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_document);
+        icon.setImageResource(categoryIcon(doc.category));
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.icon_foreground)));
         icon.setBackgroundResource(R.drawable.bg_icon_blue);
         icon.setPadding(dp(9), dp(9), dp(9), dp(9));
         box.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
@@ -338,7 +366,8 @@ public class MainActivity extends AppCompatActivity {
     private void showDocumentEditor(Document existing, String importedName, String mime, String path, String recognizedText) {
         LinearLayout form = form();
         EditText title = field("Document name", existing == null ? removeExtension(importedName) : existing.title);
-        EditText category = field("Category", existing == null ? "Other" : existing.category);
+        EditText category = field("Category", existing == null ? "Personal" : existing.category);
+        category.setFocusable(false);category.setOnClickListener(v->chooseDocumentCategory(category));
         EditText expiry = field("Expiry date (DD/MM/YYYY, optional)", existing == null ? "" : displayDate(safe(existing.expiryDate)));
         expiry.setFocusable(false); expiry.setOnClickListener(v -> showDatePicker(expiry));
         EditText notes = field("Check extracted text or add notes", existing == null ? recognizedText : safe(existing.notes));
@@ -375,11 +404,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void openDocument(Document doc) {
         try {
-            File file = DocumentStorage.resolve(this, doc.relativePath);
-            Uri uri = DocumentStorage.shareUri(this, file);
-            Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, doc.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Open document"));
-        } catch (Exception error) { toast("No app can open this file, or the file is missing."); }
+            DocumentStorage.resolve(this, doc.relativePath);
+            startActivity(new Intent(this,DocumentPreviewActivity.class).putExtra("path",doc.relativePath).putExtra("mime",doc.mimeType).putExtra("title",doc.title));
+        } catch (Exception error) { toast("This document is missing from this device."); }
     }
 
     private void shareDocument(Document doc) {
@@ -400,6 +427,16 @@ public class MainActivity extends AppCompatActivity {
                 +(product.warrantyExpiry==null||product.warrantyExpiry.isEmpty()?"":"\nWarranty expires: "+displayDate(product.warrantyExpiry)+" at "+formatTime(product.warrantyReminderTime));
         Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,summary);
         startActivity(Intent.createChooser(send,"Share product details"));
+    }
+
+    private void showProductActions(Product product){
+        new MaterialAlertDialogBuilder(this).setTitle(product.name)
+                .setItems(new String[]{"View details","Edit product","Share details","Delete product"},(d,which)->{
+                    if(which==0){String msg=(product.brand==null?"":product.brand+"\n")+(product.model==null?"":"Model: "+product.model+"\n")+(product.purchaseDate==null?"":"Purchased: "+displayDate(product.purchaseDate)+"\n")+(product.warrantyExpiry==null?"Warranty expiry date not added":"Warranty "+warrantyStatus(product.warrantyExpiry)+"\nExpires: "+displayDate(product.warrantyExpiry)+" at "+formatTime(product.warrantyReminderTime));new MaterialAlertDialogBuilder(this).setTitle(product.name).setMessage(msg).setPositiveButton("Done",null).show();}
+                    else if(which==1)showProductDialog(product);
+                    else if(which==2)shareProductDetails(product);
+                    else new MaterialAlertDialogBuilder(this).setTitle("Delete product?").setMessage("Remove "+product.name+" and its warranty details?").setNegativeButton("Cancel",null).setPositiveButton("Delete",(x,y)->DocuVaultDatabase.DATABASE_EXECUTOR.execute(()->database.productDao().delete(product.id))).show();
+                }).show();
     }
 
     private void chooseDocumentsToShare() {
@@ -445,30 +482,30 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2); addLp.topMargin = dp(18); page.addView(add, addLp);
         for (Product product : products) {
             if (selectedMemberId != 0 && product.familyMemberId != selectedMemberId) continue;
-            String status = warrantyStatus(product.warrantyExpiry);
-            String info = fallback(product.brand, "") + (product.model == null || product.model.isEmpty() ? "" : " · " + product.model);
-            if (!info.isEmpty()) info += "\n";
-            info += (product.purchaseDate == null || product.purchaseDate.isEmpty() ? "" : "Bought " + displayDate(product.purchaseDate) + " · ");
-            info += (product.warrantyExpiry == null || product.warrantyExpiry.isEmpty()) ? "No warranty date saved" : status + " · ends " + displayDate(product.warrantyExpiry)+" · "+formatTime(product.warrantyReminderTime);
-            final String productInfo = info;
-            page.addView(dataRow(product.name, productInfo, () -> new MaterialAlertDialogBuilder(this).setTitle(product.name).setMessage(productInfo)
-                    .setNegativeButton("Close", null).setNeutralButton("Share details", (d,w) -> shareProductDetails(product))
-                    .setPositiveButton("Delete", (d, w) -> DocuVaultDatabase.DATABASE_EXECUTOR.execute(() -> database.productDao().delete(product.id))).show()));
+            StringBuilder info=new StringBuilder();
+            if(product.brand!=null&&!product.brand.isEmpty())info.append(product.brand);
+            if(product.model!=null&&!product.model.isEmpty()){if(info.length()>0)info.append(" · ");info.append(product.model);}
+            if(info.length()>0)info.append("\n");
+            if(product.purchaseDate!=null&&!product.purchaseDate.isEmpty())info.append("Purchased ").append(displayDate(product.purchaseDate)).append("\n");
+            if(product.warrantyExpiry==null||product.warrantyExpiry.isEmpty())info.append("Warranty date not added");
+            else info.append("Warranty ").append(warrantyStatus(product.warrantyExpiry)).append(" · expires ").append(displayDate(product.warrantyExpiry)).append(" at ").append(formatTime(product.warrantyReminderTime));
+            page.addView(dataRow(product.name, info.toString(), () -> showProductActions(product)));
         }
         if (products.isEmpty()) page.addView(emptyState("No products yet", "Add a product and its warranty expiry date to track cover."));
     }
 
-    private void showProductDialog() {
+    private void showProductDialog() { showProductDialog(null); }
+    private void showProductDialog(Product existing) {
         LinearLayout form = form();
-        EditText name = field("Product name", ""); EditText brand = field("Brand (optional)", "");
-        EditText model = field("Model (optional)", ""); EditText purchase = field("Purchase date (DD/MM/YYYY, optional)", "");
-        EditText expiry = field("Warranty expiry (DD/MM/YYYY, optional)", "");
-        EditText remindAt = field("Expiry reminder time", "09:00");
+        EditText name = field("Product name", existing==null?"":existing.name); EditText brand = field("Brand (optional)", existing==null?"":safe(existing.brand));
+        EditText model = field("Model (optional)", existing==null?"":safe(existing.model)); EditText purchase = field("Purchase date (DD/MM/YYYY, optional)", existing==null||existing.purchaseDate==null?"":displayDate(existing.purchaseDate));
+        EditText expiry = field("Warranty expiry (DD/MM/YYYY, optional)", existing==null||existing.warrantyExpiry==null?"":displayDate(existing.warrantyExpiry));
+        EditText remindAt = field("Expiry reminder time", existing==null?"09:00":existing.warrantyReminderTime);
         purchase.setFocusable(false); purchase.setOnClickListener(v -> showDatePicker(purchase));
         expiry.setFocusable(false); expiry.setOnClickListener(v -> showDatePicker(expiry));
         remindAt.setFocusable(false); remindAt.setOnClickListener(v -> showTimePicker(remindAt));
         form.addView(name); form.addView(brand); form.addView(model); form.addView(purchase); form.addView(expiry); form.addView(remindAt);
-        new MaterialAlertDialogBuilder(this).setTitle("Add product").setView(form).setNegativeButton("Cancel", null)
+        new MaterialAlertDialogBuilder(this).setTitle(existing==null?"Add product":"Edit product").setView(form).setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", (d, w) -> {
                     String productName = name.getText().toString().trim();
                     if (productName.isEmpty()) { toast("Enter a product name and try again."); return; }
@@ -477,13 +514,15 @@ public class MainActivity extends AppCompatActivity {
                     String purchaseIso = purchaseDisplay.isEmpty() ? "" : toIsoDate(purchaseDisplay);
                     if ((!end.isEmpty() && !validDate(end)) || (!purchaseIso.isEmpty() && !validDate(purchaseIso))) { toast("Choose valid dates."); return; }
                     String expiryTime=remindAt.getText().toString().trim();
-                    Product product = new Product(productName, blankToNull(brand.getText().toString()), blankToNull(model.getText().toString()), blankToNull(purchaseIso), blankToNull(end), expiryTime, assignedMemberId());
+                    Product product = new Product(productName, blankToNull(brand.getText().toString()), blankToNull(model.getText().toString()), blankToNull(purchaseIso), blankToNull(end), expiryTime, existing==null?assignedMemberId():existing.familyMemberId);
                     DocuVaultDatabase.DATABASE_EXECUTOR.execute(() -> {
-                        long id = database.productDao().insert(product);
+                        long id;
+                        if(existing==null)id=database.productDao().insert(product);
+                        else{product.id=existing.id;database.productDao().update(product);id=existing.id;cancelExpiryReminders(500000+(int)id*10);}
                         if (!end.isEmpty()) scheduleExpiryReminders("Warranty ends: " + productName, end, expiryTime, 500000 + (int) id * 10);
                     });
                     requestNotificationPermission();
-                    toast("Product saved.");
+                    toast(existing==null?"Product saved.":"Product updated.");
                 }).show();
     }
 
@@ -498,12 +537,10 @@ public class MainActivity extends AppCompatActivity {
             if (selectedMemberId != 0 && reminder.familyMemberId != selectedMemberId) continue;
             shown++;
             LinearLayout row = horizontal(); row.setGravity(Gravity.CENTER_VERTICAL);
-            CheckBox done = new CheckBox(this); done.setChecked(reminder.completed);
-            done.setOnCheckedChangeListener((b, checked) -> DocuVaultDatabase.DATABASE_EXECUTOR.execute(() -> database.reminderDao().setCompleted(reminder.id, checked)));
-            row.addView(done);
             LinearLayout info = new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
             info.addView(text(reminder.title, 15, true, R.color.ink)); info.addView(text(displayDate(reminder.reminderDate) + " · " + formatTime(reminder.reminderTime), 13, false, R.color.muted));
             row.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+            MaterialButton edit=smallButton("Edit");edit.setOnClickListener(v->showReminderDialog(reminder));row.addView(edit);
             MaterialButton delete = smallButton("Delete"); delete.setOnClickListener(v -> new MaterialAlertDialogBuilder(this).setMessage("Delete this reminder?").setNegativeButton("Cancel", null).setPositiveButton("Delete", (d,w) -> { cancelReminder((int) reminder.id); DocuVaultDatabase.DATABASE_EXECUTOR.execute(() -> database.reminderDao().delete(reminder.id)); }).show());
             row.addView(delete); page.addView(row);
             View divider = new View(this); divider.setBackgroundColor(ContextCompat.getColor(this, R.color.line));
@@ -513,32 +550,44 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showReminderDialog() {
+        showReminderDialog(null);
+    }
+    private void showReminderDialog(Reminder existing) {
         LinearLayout form = form(); EditText title = field("What should we remind you about?", "");
-        EditText date = field("Date (DD/MM/YYYY)", ""); date.setFocusable(false); date.setOnClickListener(v -> showDatePicker(date));
-        EditText time = field("Time", "09:00"); time.setFocusable(false); time.setOnClickListener(v -> showTimePicker(time));
+        if(existing!=null)title.setText(existing.title);
+        EditText date = field("Date (DD/MM/YYYY)", existing==null?"":displayDate(existing.reminderDate)); date.setFocusable(false); date.setOnClickListener(v -> showDatePicker(date));
+        EditText time = field("Time", existing==null?"09:00":existing.reminderTime); time.setFocusable(false); time.setOnClickListener(v -> showTimePicker(time));
         form.addView(title); form.addView(date); form.addView(time);
-        new MaterialAlertDialogBuilder(this).setTitle("Add reminder").setView(form).setNegativeButton("Cancel", null)
+        new MaterialAlertDialogBuilder(this).setTitle(existing==null?"Add reminder":"Edit reminder").setView(form).setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", (d, w) -> {
                     String reminderTitle = title.getText().toString().trim(), dayDisplay = date.getText().toString().trim();
                     String day = dayDisplay.isEmpty() ? "" : toIsoDate(dayDisplay);
                     if (reminderTitle.isEmpty() || !validDate(day)) { toast("Enter a reminder and choose a date."); return; }
-                    Reminder reminder = new Reminder(reminderTitle, day, time.getText().toString().trim(), assignedMemberId(), false);
+                    String selectedTime=time.getText().toString().trim();
+                    Reminder reminder = new Reminder(reminderTitle, day, selectedTime, existing==null?assignedMemberId():existing.familyMemberId, existing!=null&&existing.completed);
                     DocuVaultDatabase.DATABASE_EXECUTOR.execute(() -> {
-                        long id = database.reminderDao().insert(reminder);
+                        long id;
+                        if(existing==null)id=database.reminderDao().insert(reminder);
+                        else{reminder.id=existing.id;database.reminderDao().update(reminder);id=existing.id;cancelReminder((int)id);}
                         scheduleReminder(id, reminder);
                     });
-                    requestNotificationPermission(); toast("Reminder saved.");
+                    requestNotificationPermission(); toast(existing==null?"Reminder saved.":"Reminder updated.");
                 }).show();
     }
 
     private void scheduleReminder(long id, Reminder reminder) {
         try {
+            if(reminder.completed){cancelReminder((int)id);return;}
             Calendar when = Calendar.getInstance();
             String[] parts = reminder.reminderDate.split("-");
             String[] hm=reminder.reminderTime.split(":");
             when.set(Integer.parseInt(parts[0]), Integer.parseInt(parts[1])-1, Integer.parseInt(parts[2]), Integer.parseInt(hm[0]), Integer.parseInt(hm[1]), 0);
             when.set(Calendar.MILLISECOND, 0);
-            scheduleAt(reminder.title, when, (int) id);
+            int leadDays=getPreferences(MODE_PRIVATE).getInt("expiry_lead_days",7);
+            int intervalHours=getPreferences(MODE_PRIVATE).getInt("expiry_interval_hours",6);
+            when.add(Calendar.DAY_OF_YEAR,-leadDays);
+            if(when.getTimeInMillis()<System.currentTimeMillis())when=Calendar.getInstance();
+            scheduleAt(reminder.title, when, (int) id, dateEndMillis(reminder.reminderDate,reminder.reminderTime),intervalHours);
         } catch (Exception ignored) { }
     }
 
@@ -547,23 +596,27 @@ public class MainActivity extends AppCompatActivity {
         try {
             String[] parts=date.split("-");
             String[] hm=time.split(":");
-            for(int daysBefore:new int[]{30,7,1,0}) {
-                Calendar when=Calendar.getInstance();
-                when.set(Integer.parseInt(parts[0]),Integer.parseInt(parts[1])-1,Integer.parseInt(parts[2]),Integer.parseInt(hm[0]),Integer.parseInt(hm[1]),0);
-                when.set(Calendar.MILLISECOND,0);when.add(Calendar.DAY_OF_YEAR,-daysBefore);
-                String reminderTitle=daysBefore==0?title:title+" in "+daysBefore+" days";
-                scheduleAt(reminderTitle,when,requestBase+daysBefore);
-            }
+            Calendar expiry=Calendar.getInstance();expiry.set(Integer.parseInt(parts[0]),Integer.parseInt(parts[1])-1,Integer.parseInt(parts[2]),Integer.parseInt(hm[0]),Integer.parseInt(hm[1]),0);expiry.set(Calendar.MILLISECOND,0);
+            if(expiry.getTimeInMillis()<=System.currentTimeMillis()){cancelExpiryReminders(requestBase);return;}
+            Calendar start=(Calendar)expiry.clone();start.add(Calendar.DAY_OF_YEAR,-getPreferences(MODE_PRIVATE).getInt("expiry_lead_days",7));
+            if(start.getTimeInMillis()<System.currentTimeMillis())start=Calendar.getInstance();
+            scheduleAt(title,start,requestBase,expiry.getTimeInMillis(),getPreferences(MODE_PRIVATE).getInt("expiry_interval_hours",6));
         } catch(Exception ignored) { }
     }
 
     private void scheduleAt(String title, Calendar when, int requestCode) {
+        scheduleAt(title,when,requestCode,0,0);
+    }
+    private void scheduleAt(String title, Calendar when, int requestCode,long expiryAt,int intervalHours) {
         if(when.getTimeInMillis()<=System.currentTimeMillis())return;
-        Intent intent=new Intent(this,ReminderReceiver.class).putExtra("title",title).putExtra("id",requestCode);
+        Intent intent=new Intent(this,ReminderReceiver.class).putExtra("title",title).putExtra("id",requestCode).putExtra("expiry_at",expiryAt).putExtra("interval_hours",intervalHours);
         PendingIntent pending=PendingIntent.getBroadcast(this,requestCode,intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         AlarmManager alarms=(AlarmManager)getSystemService(ALARM_SERVICE);
         if(alarms!=null)alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,when.getTimeInMillis(),pending);
     }
+
+    private long dateEndMillis(String date,String time){try{String[] d=date.split("-"),t=time.split(":");Calendar c=Calendar.getInstance();c.set(Integer.parseInt(d[0]),Integer.parseInt(d[1])-1,Integer.parseInt(d[2]),Integer.parseInt(t[0]),Integer.parseInt(t[1]),0);c.set(Calendar.MILLISECOND,0);return c.getTimeInMillis();}catch(Exception e){return 0;}}
+    private void cancelExpiryReminders(int base){for(int days:new int[]{30,7,1,0})cancelReminder(base+days);}
 
     private void cancelReminder(int requestCode) {
         Intent intent=new Intent(this,ReminderReceiver.class);
@@ -594,6 +647,8 @@ public class MainActivity extends AppCompatActivity {
         }).show()));
         page.addView(dataRow("Notifications", notificationStatus(), this::openNotificationSettings));
         page.addView(dataRow("Send a test notification", "Check that DocuVault notifications can reach this device", this::testNotification));
+        page.addView(dataRow("Expiry reminder schedule", "Start "+getPreferences(MODE_PRIVATE).getInt("expiry_lead_days",7)+" days before · repeat every "+getPreferences(MODE_PRIVATE).getInt("expiry_interval_hours",6)+" hours", this::showExpiryScheduleDialog));
+        page.addView(dataRow("Document categories", categories.size()+" categories · Manage categories", this::showCategoryManager));
         page.addView(dataRow("Family members", familyMembers.size() + " people on this device", this::showFamilyPicker));
         page.addView(dataRow("About DocuVault", "Documents and reminders stay on this device. Sharing only happens when you choose Share.", () -> new MaterialAlertDialogBuilder(this).setTitle("About DocuVault").setMessage("DocuVault keeps your documents in this app’s private storage. Back up important files yourself. If you uninstall the app, its local files are removed.").setPositiveButton("Got it", null).show()));
         page.addView(text("Storage used by saved files: " + storageUsage(), 13, false, R.color.muted));
@@ -628,6 +683,30 @@ public class MainActivity extends AppCompatActivity {
                 .setContentText("This is a test notification.").setPriority(NotificationCompat.PRIORITY_DEFAULT).setAutoCancel(true);
         try{NotificationManagerCompat.from(this).notify(99001,notification.build());toast("Test notification sent.");}
         catch(SecurityException e){toast("Android blocked the test notification. Check notification permission.");}
+    }
+    private void showExpiryScheduleDialog(){
+        int currentDays=getPreferences(MODE_PRIVATE).getInt("expiry_lead_days",7),currentHours=getPreferences(MODE_PRIVATE).getInt("expiry_interval_hours",6);
+        String[] options={"7 days before · every 6 hours","3 days before · every 6 hours","1 day before · every 6 hours","7 days before · every 12 hours","7 days before · every 3 hours"};
+        int selected=currentDays==3?1:currentDays==1?2:currentHours==12?3:currentHours==3?4:0;
+        new MaterialAlertDialogBuilder(this).setTitle("Expiry reminders").setSingleChoiceItems(options,selected,(dialog,which)->{
+            int days=which==1?3:which==2?1:7;int hours=which==3?12:which==4?3:6;
+            getPreferences(MODE_PRIVATE).edit().putInt("expiry_lead_days",days).putInt("expiry_interval_hours",hours).apply();
+            rescheduleExpiryNotifications();dialog.dismiss();renderSettings();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void rescheduleExpiryNotifications(){
+        for(Document document:documents)if(document.expiryDate!=null&&!document.expiryDate.isEmpty()){
+            int base=200000+(int)document.id*10;cancelExpiryReminders(base);scheduleExpiryReminders("Document expires: "+document.title,document.expiryDate,base);
+        }
+        for(Product product:products)if(product.warrantyExpiry!=null&&!product.warrantyExpiry.isEmpty()){
+            int base=500000+(int)product.id*10;cancelExpiryReminders(base);scheduleExpiryReminders("Warranty ends: "+product.name,product.warrantyExpiry,product.warrantyReminderTime,base);
+        }
+        for(Reminder reminder:reminders){cancelReminder((int)reminder.id);scheduleReminder(reminder.id,reminder);}
+    }
+    private void rescheduleAlarmsAfterLoad(){
+        if(documentsLoaded&&productsLoaded&&remindersLoaded&&getPreferences(MODE_PRIVATE).getInt("alarm_schedule_version",0)<2){
+            getPreferences(MODE_PRIVATE).edit().putInt("alarm_schedule_version",2).apply();rescheduleExpiryNotifications();
+        }
     }
     @Override protected void onResume(){super.onResume();if(isScreen("settings"))renderSettings();}
 
@@ -701,6 +780,38 @@ public class MainActivity extends AppCompatActivity {
         EditText input=field("Name", "");new MaterialAlertDialogBuilder(this).setTitle("Add family member").setView(input).setNegativeButton("Cancel",null)
                 .setPositiveButton("Add",(d,w)->{String name=input.getText().toString().trim();if(!name.isEmpty())familyViewModel.addMember(name);else toast("Enter a name.");}).show();
     }
+
+    private void showAddCategoryDialog(){
+        EditText name=field("Category name (for example, Bike details)","");
+        new MaterialAlertDialogBuilder(this).setTitle("Add document category").setView(name).setNegativeButton("Cancel",null)
+                .setPositiveButton("Add",(d,w)->{String clean=name.getText().toString().trim();if(clean.isEmpty()){toast("Enter a category name.");return;}
+                    DocuVaultDatabase.DATABASE_EXECUTOR.execute(()->{if(database.documentCategoryDao().countName(clean)>0){runOnUiThread(()->toast("That category already exists."));return;}database.documentCategoryDao().insert(new DocumentCategory(clean));});
+                }).show();
+    }
+    private void showCategoryManager(){new MaterialAlertDialogBuilder(this).setTitle("Document categories").setItems(categoryNames(),(d,which)->showCategoryActions(categories.get(which))).setPositiveButton("Add category",(d,w)->showAddCategoryDialog()).setNegativeButton("Done",null).show();}
+    private String[] categoryNames(){String[] names=new String[categories.size()];for(int i=0;i<categories.size();i++)names[i]=categories.get(i).name;return names;}
+    private void showCategoryActions(DocumentCategory category){
+        if(category.name.equalsIgnoreCase("Personal")){new MaterialAlertDialogBuilder(this).setTitle("Personal").setMessage("Personal is the default category and can’t be renamed or removed.").setPositiveButton("Got it",null).show();return;}
+        new MaterialAlertDialogBuilder(this).setTitle(category.name).setItems(new String[]{"Rename category","Remove category"},(d,which)->{if(which==0)renameCategory(category);else deleteCategory(category);}).show();
+    }
+    private void renameCategory(DocumentCategory category){
+        EditText name=field("Category name",category.name);
+        new MaterialAlertDialogBuilder(this).setTitle("Rename category").setView(name).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+            String replacement=name.getText().toString().trim();if(replacement.isEmpty()){toast("Enter a category name.");return;}
+            DocuVaultDatabase.DATABASE_EXECUTOR.execute(()->{if(database.documentCategoryDao().countName(replacement)>0&&!replacement.equalsIgnoreCase(category.name)){runOnUiThread(()->toast("That category already exists."));return;}database.documentDao().renameCategory(category.name,replacement);database.documentCategoryDao().rename(category.id,replacement);});
+            if(selectedCategory.equalsIgnoreCase(category.name))selectedCategory=replacement;
+        }).show();
+    }
+    private void deleteCategory(DocumentCategory category){
+        new MaterialAlertDialogBuilder(this).setTitle("Remove category?").setMessage("Documents in “"+category.name+"” will move to Personal. Their files won’t be deleted.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Move to Personal",(d,w)->{if(selectedCategory.equalsIgnoreCase(category.name))selectedCategory="All";DocuVaultDatabase.DATABASE_EXECUTOR.execute(()->{database.documentDao().moveCategoryToPersonal(category.name);database.documentCategoryDao().delete(category.id);});}).show();
+    }
+    private void chooseDocumentCategory(EditText target){
+        if(categories.isEmpty()){target.setText("Personal");return;}
+        String[] names=new String[categories.size()];for(int i=0;i<categories.size();i++)names[i]=categories.get(i).name;
+        new MaterialAlertDialogBuilder(this).setTitle("Choose a category").setItems(names,(d,which)->target.setText(names[which])).show();
+    }
+
     private void saveSelectedMember(long id){selectedMemberId=id;getPreferences(MODE_PRIVATE).edit().putLong("selected_member_id",id).apply();if(memberButton!=null)memberButton.setText(id==0?"Everyone":displayFamily(id));updateDashboardCounts();renderHomeRecent();renderHomeReminders();}
 
     private View dataRow(String title,String detail,Runnable action){MaterialCardView c=card();LinearLayout b=new LinearLayout(this);b.setOrientation(LinearLayout.VERTICAL);b.setPadding(dp(16),dp(14),dp(16),dp(14));b.addView(text(title,15,true,R.color.ink));TextView sub=text(detail,13,false,R.color.muted);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(4);b.addView(sub,p);c.addView(b);c.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(10);c.setLayoutParams(lp);return c;}
