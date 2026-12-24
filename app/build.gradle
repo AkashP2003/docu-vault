@@ -13,8 +13,8 @@ android {
         applicationId 'com.docuvault'
         minSdk 23
         targetSdk 35
-        versionCode 8
-        versionName '1.5.1'
+        versionCode 9
+        versionName '1.5.2'
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments += ["room.schemaLocation": "$projectDir/schemas".toString()]
