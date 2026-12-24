@@ -8,30 +8,41 @@
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="18dp" android:paddingBottom="24dp">
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
-                    <ImageView android:layout_width="46dp" android:layout_height="46dp" android:background="@drawable/bg_brand" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_vault" android:contentDescription="DocuVault logo" />
+                    <ImageView android:id="@+id/homeLogo" android:layout_width="46dp" android:layout_height="46dp" android:background="@drawable/bg_brand" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_vault" android:contentDescription="DocuVault logo" />
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingStart="11dp">
-                        <TextView android:text="DocuVault" android:textColor="@color/ink" android:textSize="18sp" android:textStyle="bold" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-                        <TextView android:text="@string/home_tagline" android:textColor="@color/muted" android:textSize="12sp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <TextView android:id="@+id/homeBrandName" android:text="DocuVault" android:textColor="@color/ink" android:textSize="18sp" android:textStyle="bold" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                        <TextView android:id="@+id/homeTagline" android:text="@string/home_tagline" android:textColor="@color/muted" android:textSize="12sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="2" />
                     </LinearLayout>
                     <com.google.android.material.button.MaterialButton android:id="@+id/memberButton" style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="wrap_content" android:layout_height="40dp" android:text="Everyone" android:textSize="12sp" android:minWidth="0dp" android:paddingHorizontal="12dp" app:icon="@drawable/ic_member" app:iconSize="18dp" />
                 </LinearLayout>
 
-                <TextView android:text="Good morning" android:textColor="@color/muted" android:textSize="14sp" android:layout_marginTop="28dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-                <TextView android:text="Everything important,\nin one safe place." android:textColor="@color/ink" android:textSize="27sp" android:lineSpacingExtra="2dp" android:textStyle="bold" android:layout_marginTop="4dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                <TextView android:id="@+id/homeGreeting" android:text="Good morning" android:textColor="@color/muted" android:textSize="14sp" android:layout_marginTop="26dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+                <TextView android:id="@+id/homeHeadline" android:text="Everything important,\nin one safe place." android:textColor="@color/ink" android:textSize="27sp" android:lineSpacingExtra="2dp" android:textStyle="bold" android:layout_marginTop="4dp" android:layout_width="wrap_content" android:layout_height="wrap_content" />
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="22dp">
                     <include layout="@layout/card_stat_documents" />
                     <include layout="@layout/card_stat_warranties" />
                 </LinearLayout>
 
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="27dp">
+                <com.google.android.material.card.MaterialCardView android:id="@+id/homeExpiryCard" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:clickable="true" android:focusable="true" app:cardBackgroundColor="@color/surface" app:cardCornerRadius="18dp" app:strokeColor="@color/line" app:strokeWidth="1dp" app:cardElevation="0dp" app:rippleColor="@color/teal_soft">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="14dp">
+                        <ImageView android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp" android:background="@drawable/bg_icon_amber" android:src="@drawable/ic_calendar" android:tint="@color/icon_foreground" android:contentDescription="" />
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingStart="12dp">
+                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Expiring soon" android:textColor="@color/ink" android:textSize="14sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/homeExpiringSubtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="No warranties ending in the next 30 days" android:textColor="@color/muted" android:textSize="12sp" />
+                        </LinearLayout>
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="›" android:textColor="@color/muted" android:textSize="24sp" android:contentDescription="View warranties" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="22dp">
                     <TextView android:text="Quick actions" android:textColor="@color/ink" android:textSize="17sp" android:textStyle="bold" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
                 </LinearLayout>
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="12dp">
-                    <com.google.android.material.card.MaterialCardView android:id="@+id/addDocumentCard" style="@style/ActionCard" android:layout_width="0dp" android:layout_height="100dp" android:layout_weight="1" android:layout_marginEnd="7dp">
+                    <com.google.android.material.card.MaterialCardView android:id="@+id/addDocumentCard" style="@style/ActionCard" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="100dp" android:layout_weight="1" android:layout_marginEnd="7dp">
                         <LinearLayout style="@style/ActionCardContent"><ImageView style="@style/ActionIcon" android:src="@drawable/ic_add" android:background="@drawable/bg_icon_teal" android:tint="@color/surface"/><TextView style="@style/ActionLabel" android:text="Add document"/></LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
-                    <com.google.android.material.card.MaterialCardView android:id="@+id/scanDocumentCard" style="@style/ActionCard" android:layout_width="0dp" android:layout_height="100dp" android:layout_weight="1" android:layout_marginStart="7dp">
+                    <com.google.android.material.card.MaterialCardView android:id="@+id/scanDocumentCard" style="@style/ActionCard" android:layout_width="0dp" android:layout_height="wrap_content" android:minHeight="100dp" android:layout_weight="1" android:layout_marginStart="7dp">
                         <LinearLayout style="@style/ActionCardContent"><ImageView style="@style/ActionIcon" android:src="@drawable/ic_scan" android:background="@drawable/bg_icon_blue" android:tint="@color/icon_foreground"/><TextView style="@style/ActionLabel" android:text="Scan document"/></LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
                 </LinearLayout>
@@ -60,5 +71,5 @@
             </LinearLayout>
         </ScrollView>
     </FrameLayout>
-    <com.google.android.material.bottomnavigation.BottomNavigationView android:id="@+id/bottomNavigation" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@color/surface" app:menu="@menu/bottom_navigation" app:labelVisibilityMode="labeled" app:itemIconTint="@color/nav_item_tint" app:itemTextColor="@color/nav_item_tint" app:elevation="8dp" />
+    <com.google.android.material.bottomnavigation.BottomNavigationView android:id="@+id/bottomNavigation" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@color/surface" app:menu="@menu/bottom_navigation" app:labelVisibilityMode="labeled" app:itemIconSize="23dp" app:itemTextAppearanceActive="@style/BottomNavigationLabel" app:itemTextAppearanceInactive="@style/BottomNavigationLabel" app:itemIconTint="@color/nav_item_tint" app:itemTextColor="@color/nav_item_tint" app:itemHorizontalTranslationEnabled="false" app:itemPaddingTop="8dp" app:itemPaddingBottom="8dp" app:elevation="6dp" />
 </LinearLayout>

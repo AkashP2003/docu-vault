@@ -15,6 +15,8 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.core.content.ContextCompat;
+import com.google.android.material.button.MaterialButton;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.UUID;
@@ -33,12 +35,13 @@ public class CropActivity extends Activity {
         bitmap=decodeScaled(source);
         if(bitmap==null){toast("Could not read the captured image.");finish();return;}
 
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(Color.rgb(16,24,32));
-        TextView heading=new TextView(this);heading.setText("Crop your scan");heading.setTextColor(Color.WHITE);heading.setTextSize(22);heading.setTypeface(null,1);heading.setPadding(dp(20),dp(20),dp(20),dp(8));root.addView(heading);
-        TextView hint=new TextView(this);hint.setText("Drag the corners to choose what to keep.");hint.setTextColor(Color.LTGRAY);hint.setPadding(dp(20),0,dp(20),dp(10));root.addView(hint);
+        getWindow().setStatusBarColor(ContextCompat.getColor(this,R.color.canvas));getWindow().setNavigationBarColor(ContextCompat.getColor(this,R.color.surface));
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(ContextCompat.getColor(this,R.color.canvas));
+        TextView heading=new TextView(this);heading.setText("Crop your scan");heading.setTextColor(ContextCompat.getColor(this,R.color.ink));heading.setTextSize(22);heading.setTypeface(null,1);heading.setPadding(dp(20),dp(20),dp(20),dp(8));root.addView(heading);
+        TextView hint=new TextView(this);hint.setText("Drag the corners to choose what to keep.");hint.setTextColor(ContextCompat.getColor(this,R.color.muted));hint.setPadding(dp(20),0,dp(20),dp(10));root.addView(hint);
         cropView=new CropView();root.addView(cropView,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout buttons=new LinearLayout(this);buttons.setPadding(dp(12),dp(8),dp(12),dp(16));
-        Button image=button("Save image");Button pdf=button("Save as PDF");
+        MaterialButton image=button("Save image");MaterialButton pdf=button("Save as PDF");
         buttons.addView(image,new LinearLayout.LayoutParams(0,dp(54),1));buttons.addView(pdf,new LinearLayout.LayoutParams(0,dp(54),1));
         root.addView(buttons);setContentView(root);
         image.setOnClickListener(v->save(false));pdf.setOnClickListener(v->save(true));
@@ -66,7 +69,7 @@ public class CropActivity extends Activity {
         }catch(Exception error){toast("Could not save the scan. Try again.");}
     }
 
-    private Button button(String label){Button b=new Button(this);b.setText(label);return b;}
+    private MaterialButton button(String label){MaterialButton b=new MaterialButton(this);b.setText(label);b.setTextSize(13);b.setAllCaps(false);b.setCornerRadius(dp(14));b.setMinHeight(dp(50));return b;}
     private int dp(int value){return (int)(value*getResources().getDisplayMetrics().density+.5f);}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
 
@@ -74,7 +77,7 @@ public class CropActivity extends Activity {
         private final Paint imagePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
         private final Paint shade=new Paint(Paint.ANTI_ALIAS_FLAG);private final Paint border=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF imageRect=new RectF();private final RectF selection=new RectF();private int dragCorner=-1;
-        CropView(){super(CropActivity.this);shade.setColor(0x99000000);border.setColor(Color.WHITE);border.setStyle(Paint.Style.STROKE);border.setStrokeWidth(dp(2));setLayerType(View.LAYER_TYPE_SOFTWARE,null);}
+        CropView(){super(CropActivity.this);shade.setColor(0x99000000);border.setColor(ContextCompat.getColor(CropActivity.this,R.color.teal));border.setStyle(Paint.Style.STROKE);border.setStrokeWidth(dp(2));setBackgroundColor(ContextCompat.getColor(CropActivity.this,R.color.surface_variant));setLayerType(View.LAYER_TYPE_SOFTWARE,null);}
         @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);if(bitmap==null)return;
             float scale=Math.min(getWidth()/(float)bitmap.getWidth(),getHeight()/(float)bitmap.getHeight());
             float w=bitmap.getWidth()*scale,h=bitmap.getHeight()*scale,left=(getWidth()-w)/2f,top=(getHeight()-h)/2f;

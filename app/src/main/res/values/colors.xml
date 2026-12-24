@@ -11,4 +11,8 @@
     <color name="amber_soft">#FFF1D8</color>
     <color name="blue_soft">#EAF2F8</color>
     <color name="teal_soft">#E6F3F1</color>
+    <color name="surface_variant">#F0F4F6</color>
+    <color name="nav_indicator">#E5F1F0</color>
+    <color name="danger">#B8423A</color>
+    <color name="danger_soft">#FCEDEA</color>
 </resources>

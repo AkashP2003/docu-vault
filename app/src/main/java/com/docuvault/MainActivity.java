@@ -5,6 +5,7 @@ import android.app.DatePickerDialog;
 import android.app.PendingIntent;
 import android.app.TimePickerDialog;
 import android.content.Intent;
+import android.content.ActivityNotFoundException;
 import android.provider.Settings;
 import android.content.ClipData;
 import android.content.pm.PackageManager;
@@ -12,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -45,6 +47,7 @@ import com.docuvault.viewmodel.FamilyMemberViewModel;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.chip.Chip;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -57,6 +60,8 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -66,6 +71,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int PICK_DOCUMENT = 40;
     private static final int CAPTURE_DOCUMENT = 41;
     private static final int CROP_DOCUMENT = 42;
+    private static final int VOICE_SEARCH = 43;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private DocuVaultDatabase database;
     private FamilyMemberViewModel familyViewModel;
@@ -75,6 +81,7 @@ public class MainActivity extends AppCompatActivity {
     private List<Reminder> reminders = new ArrayList<>();
     private List<DocumentCategory> categories = new ArrayList<>();
     private String selectedCategory = "All";
+    private boolean favoritesOnly;
     private long selectedMemberId;
     private MaterialButton memberButton;
     private FrameLayout contentContainer;
@@ -84,6 +91,11 @@ public class MainActivity extends AppCompatActivity {
     private Uri cameraOutputUri;
     private String cameraRelativePath;
     private boolean documentsLoaded,productsLoaded,remindersLoaded;
+    private boolean multiSelectMode;
+    private final Set<Long> selectedDocumentIds = new LinkedHashSet<>();
+    private TextView selectionCountLabel;
+    private MaterialButton selectionModeButton, shareSelectedButton;
+    private String selectedWarrantyFilter="All";
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -100,6 +112,23 @@ public class MainActivity extends AppCompatActivity {
         memberButton = findViewById(R.id.memberButton);
         contentContainer = findViewById(R.id.contentContainer);
         homeScroll = findViewById(R.id.homeScroll);
+        TextView greeting=findViewById(R.id.homeGreeting);
+        greeting.setText(greetingText());
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        float fontScale = getResources().getConfiguration().fontScale;
+        if (widthDp < 340 || fontScale > 1.15f) {
+            findViewById(R.id.homeTagline).setVisibility(View.GONE);
+            TextView brandName = findViewById(R.id.homeBrandName);
+            brandName.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+            TextView headline = findViewById(R.id.homeHeadline);
+            headline.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 24);
+            View logo = findViewById(R.id.homeLogo);
+            LinearLayout.LayoutParams logoParams = (LinearLayout.LayoutParams) logo.getLayoutParams();
+            logoParams.width = dp(40); logoParams.height = dp(40); logo.setLayoutParams(logoParams);
+            memberButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+            memberButton.setIconSize(dp(16));
+            memberButton.setPadding(dp(8), 0, dp(8), 0);
+        }
         selectedMemberId = getPreferences(MODE_PRIVATE).getLong("selected_member_id", 0L);
         familyViewModel.getMembers().observe(this, members -> {
             familyMembers = members == null ? new ArrayList<>() : members;
@@ -134,14 +163,45 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.warrantyStatCard).setOnClickListener(view -> navigate(R.id.nav_warranties));
         findViewById(R.id.homeReminderCard).setOnClickListener(view -> navigate(R.id.nav_reminders));
         findViewById(R.id.homeRecentCard).setOnClickListener(view -> navigate(R.id.nav_documents));
+        findViewById(R.id.homeExpiryCard).setOnClickListener(view -> navigate(R.id.nav_warranties));
         BottomNavigationView navigation = findViewById(R.id.bottomNavigation);
+        navigation.setItemHorizontalTranslationEnabled(false);
+        // Keep every destination visible, but avoid five clipped labels on narrow
+        // screens or when the user has increased Android's font size.
+        if (fontScale > 1.15f || widthDp < 340) {
+            navigation.setLabelVisibilityMode(
+                    com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_SELECTED);
+        }
+        if (widthDp < 300) {
+            navigation.getMenu().findItem(R.id.nav_documents).setTitle("Docs").setContentDescription("Documents");
+            navigation.getMenu().findItem(R.id.nav_warranties).setTitle("Cover").setContentDescription("Warranties");
+            navigation.getMenu().findItem(R.id.nav_reminders).setTitle("Alerts").setContentDescription("Reminders");
+        }
         navigation.setOnItemSelectedListener(item -> { navigate(item.getItemId()); return true; });
         navigation.setSelectedItemId(R.id.nav_home);
     }
 
     private boolean isScreen(String name) { return currentScreen != null && name.equals(currentScreen.getTag()); }
 
+    @Override protected void onSaveInstanceState(Bundle state){
+        BottomNavigationView navigation=findViewById(R.id.bottomNavigation);
+        state.putInt("selected_navigation_item",navigation==null?R.id.nav_home:navigation.getSelectedItemId());
+        super.onSaveInstanceState(state);
+    }
+
+    @Override protected void onRestoreInstanceState(Bundle state){
+        super.onRestoreInstanceState(state);
+        int selected=state.getInt("selected_navigation_item",R.id.nav_home);
+        BottomNavigationView navigation=findViewById(R.id.bottomNavigation);
+        navigation.setSelectedItemId(selected);
+        navigate(selected);
+    }
+
     private void navigate(int id) {
+        if (id != R.id.nav_documents) {
+            multiSelectMode = false;
+            selectedDocumentIds.clear();
+        }
         if (id == R.id.nav_home) { showHome(); return; }
         if (currentScreen != null) contentContainer.removeView(currentScreen);
         homeScroll.setVisibility(View.GONE);
@@ -168,9 +228,11 @@ public class MainActivity extends AppCompatActivity {
         int pad = dp(20);
         page.setPadding(pad, dp(22), pad, dp(30));
         scroll.addView(page);
-        TextView heading = text(title, 27, true, R.color.ink);
+        TextView heading = text(title, 26, true, R.color.ink);
+        heading.setTextAppearance(R.style.ScreenTitle);
         page.addView(heading);
         TextView sub = text(description, 14, false, R.color.muted);
+        sub.setTextAppearance(R.style.SupportingText);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = dp(6);
         page.addView(sub, subLp);
@@ -183,42 +245,97 @@ public class MainActivity extends AppCompatActivity {
 
     private void renderDocuments() {
         if (currentScreen != null) contentContainer.removeView(currentScreen);
-        ScrollView scroll = section("documents", "Documents", "Your important files, stored on this device.");
+        ScrollView scroll = section("documents", "Documents", "Keep important files easy to find.");
         LinearLayout page = pageOf(scroll);
         LinearLayout actions = horizontal();
-        MaterialButton add = button("Add document");
+        MaterialButton add = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonStyle);
+        add.setText("Add document");
         add.setIcon(ContextCompat.getDrawable(this, R.drawable.ic_add));
-        add.setIconSize(dp(18)); add.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START); add.setIconPadding(dp(6)); add.setTextSize(12); add.setMaxLines(1); add.setPadding(dp(5),0,dp(5),0); add.setInsetTop(0); add.setInsetBottom(0);
+        add.setIconSize(dp(18)); add.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START); add.setIconPadding(dp(6)); add.setTextSize(12); add.setMaxLines(2); add.setPadding(dp(5),0,dp(5),0); add.setInsetTop(0); add.setInsetBottom(0);
+        add.setCornerRadius(dp(16));
+        add.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.navy)));
+        add.setTextColor(ContextCompat.getColor(this,R.color.surface));
+        if (getResources().getConfiguration().fontScale > 1.15f) add.setMinHeight(dp(64));
         add.setOnClickListener(v -> chooseDocument());
         actions.addView(add, new LinearLayout.LayoutParams(0, -2, 1));
-        MaterialButton scan = button("Scan");
+        MaterialButton scan = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        scan.setText("Scan");
+        scan.setIcon(ContextCompat.getDrawable(this,R.drawable.ic_scan));
+        scan.setIconSize(dp(18));
+        scan.setIconPadding(dp(6));
+        scan.setCornerRadius(dp(16));
+        scan.setStrokeColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.line)));
         scan.setOnClickListener(v -> scanDocument());
         LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(0, -2, 1);
         scanLp.leftMargin = dp(8);
         actions.addView(scan, scanLp);
-        addSpace(page, 18);
-        page.addView(actions);
-        MaterialButton shareMultiple = smallButton("Share selected documents");
-        shareMultiple.setOnClickListener(v -> chooseDocumentsToShare());
-        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(-1, -2); shareLp.topMargin = dp(6); page.addView(shareMultiple, shareLp);
-        documentSearch = new EditText(this);
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1,-2);
+        actionsLp.topMargin=dp(18);
+        page.addView(actions,actionsLp);
+
+        LinearLayout searchRow=horizontal();
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextInputLayout searchBox=new TextInputLayout(this);
+        searchBox.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+        searchBox.setHint("Search documents");
+        searchBox.setEndIconMode(TextInputLayout.END_ICON_CLEAR_TEXT);
+        searchBox.setBoxCornerRadii(dp(18),dp(18),dp(18),dp(18));
+        documentSearch = new TextInputEditText(searchBox.getContext());
         documentSearch.setSingleLine(true);
-        documentSearch.setHint("Search documents");
-        documentSearch.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0);
-        documentSearch.setPadding(dp(14), 0, dp(14), 0);
-        documentSearch.setBackgroundResource(R.drawable.search_box);
-        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, dp(52));
-        searchLp.topMargin = dp(14);
-        page.addView(documentSearch, searchLp);
+        documentSearch.setTextSize(15);
+        searchBox.setStartIconDrawable(android.R.drawable.ic_menu_search);
+        searchBox.addView(documentSearch,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams searchBoxLp = new LinearLayout.LayoutParams(0, -2, 1);
+        searchRow.addView(searchBox,searchBoxLp);
+        MaterialCardView voiceSearchButton=card();
+        voiceSearchButton.setRadius(dp(18));
+        FrameLayout voiceButtonContent=new FrameLayout(this);
+        ImageView microphone=new ImageView(this);
+        microphone.setImageResource(R.drawable.ic_mic);
+        microphone.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.icon_foreground)));
+        FrameLayout.LayoutParams microphoneLp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);
+        voiceButtonContent.addView(microphone,microphoneLp);
+        voiceSearchButton.addView(voiceButtonContent,new MaterialCardView.LayoutParams(-1,-1));
+        voiceSearchButton.setContentDescription("Search documents by voice");
+        voiceSearchButton.setClickable(true);voiceSearchButton.setFocusable(true);
+        LinearLayout.LayoutParams voiceLp=new LinearLayout.LayoutParams(dp(48),dp(48));voiceLp.leftMargin=dp(8);
+        searchRow.addView(voiceSearchButton,voiceLp);
+        voiceSearchButton.setOnClickListener(v->startVoiceSearch());
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, -2);
+        searchLp.topMargin = dp(16);
+        page.addView(searchRow, searchLp);
+
+        LinearLayout selectionRow=horizontal();
+        selectionRow.setGravity(Gravity.CENTER_VERTICAL);
+        selectionCountLabel=text(multiSelectMode?"0 selected":"Select documents to share",12,false,R.color.muted);
+        selectionRow.addView(selectionCountLabel,new LinearLayout.LayoutParams(0,-2,1));
+        selectionModeButton=smallButton(multiSelectMode?"Cancel":"Select");
+        selectionModeButton.setOnClickListener(v->{
+            multiSelectMode=!multiSelectMode;
+            if(!multiSelectMode)selectedDocumentIds.clear();
+            updateDocumentSelectionUi();
+            fillDocuments(listForCurrentDocumentScreen(),documentSearch.getText().toString());
+        });
+        selectionRow.addView(selectionModeButton);
+        shareSelectedButton=smallButton("Share");
+        shareSelectedButton.setIcon(ContextCompat.getDrawable(this,R.drawable.ic_share));
+        shareSelectedButton.setOnClickListener(v->shareSelectedDocuments());
+        selectionRow.addView(shareSelectedButton);
+        LinearLayout.LayoutParams selectionLp=new LinearLayout.LayoutParams(-1,-2);
+        selectionLp.topMargin=dp(4);
+        page.addView(selectionRow,selectionLp);
         android.widget.HorizontalScrollView categoryScroll=new android.widget.HorizontalScrollView(this);
         categoryScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout categoryStrip=new LinearLayout(this);categoryStrip.setGravity(Gravity.CENTER_VERTICAL);categoryStrip.setOrientation(LinearLayout.HORIZONTAL);
-        categoryScroll.addView(categoryStrip,new android.widget.HorizontalScrollView.LayoutParams(-2,dp(56)));
-        LinearLayout.LayoutParams categoryLp=new LinearLayout.LayoutParams(-1,dp(60));categoryLp.topMargin=dp(5);page.addView(categoryScroll,categoryLp);
-        addCategoryChip(categoryStrip,"All");for(DocumentCategory category:categories)addCategoryChip(categoryStrip,category.name);
-        if(categories.size()>2){TextView swipeHint=text("→",19,true,R.color.muted);swipeHint.setGravity(Gravity.CENTER);swipeHint.setPadding(dp(8),0,dp(2),0);categoryStrip.addView(swipeHint,new LinearLayout.LayoutParams(dp(32),dp(42)));}
+        categoryScroll.setClipToPadding(false);
+        categoryScroll.setPadding(0,0,0,0);
+        categoryScroll.addView(categoryStrip,new android.widget.HorizontalScrollView.LayoutParams(-2,dp(48)));
+        LinearLayout.LayoutParams categoryLp=new LinearLayout.LayoutParams(-1,dp(50));categoryLp.topMargin=dp(2);page.addView(categoryScroll,categoryLp);
+        addCategoryChip(categoryStrip,"All");addFavoritesChip(categoryStrip);for(DocumentCategory category:categories)addCategoryChip(categoryStrip,category.name);
+        if(categories.size()>3){TextView swipeHint=text("›",24,false,R.color.muted);swipeHint.setGravity(Gravity.CENTER);swipeHint.setContentDescription("More categories to the right");categoryStrip.addView(swipeHint,new LinearLayout.LayoutParams(dp(24),dp(42)));}
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
+        documentList=list;
         page.addView(list);
         documentSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) { }
@@ -226,6 +343,18 @@ public class MainActivity extends AppCompatActivity {
             @Override public void afterTextChanged(Editable e) { }
         });
         fillDocuments(list, "");
+        updateDocumentSelectionUi();
+    }
+
+    private LinearLayout documentList;
+    private LinearLayout listForCurrentDocumentScreen(){return documentList;}
+    private void updateDocumentSelectionUi(){
+        if(selectionCountLabel==null||selectionModeButton==null||shareSelectedButton==null)return;
+        selectionCountLabel.setText(multiSelectMode?selectedDocumentIds.size()+" selected":"Select documents to share");
+        selectionModeButton.setText(multiSelectMode?"Cancel":"Select");
+        shareSelectedButton.setVisibility(multiSelectMode?View.VISIBLE:View.GONE);
+        shareSelectedButton.setEnabled(!selectedDocumentIds.isEmpty());
+        shareSelectedButton.setAlpha(selectedDocumentIds.isEmpty()?.5f:1f);
     }
 
     private void fillDocuments(LinearLayout list, String query) {
@@ -234,22 +363,62 @@ public class MainActivity extends AppCompatActivity {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         for (Document doc : documents) {
             if (selectedMemberId != 0 && doc.familyMemberId != selectedMemberId) continue;
-            if(!"All".equals(selectedCategory)&&!selectedCategory.equalsIgnoreCase(doc.category))continue;
+            if(favoritesOnly&&!doc.favorite)continue;
+            if(!favoritesOnly&& !"All".equals(selectedCategory)&&!selectedCategory.equalsIgnoreCase(doc.category))continue;
             String value = (doc.title + " " + doc.category + " " + (doc.notes == null ? "" : doc.notes)).toLowerCase(Locale.ROOT);
             if (!value.contains(q)) continue;
             list.addView(documentRow(doc)); shown++;
         }
-        if (shown == 0) list.addView(emptyState(q.isEmpty() ? "No documents yet" : "No matching documents", "Add a PDF or image to keep it safely on this device."));
+        if (shown == 0) {
+            if(favoritesOnly&&q.isEmpty())list.addView(emptyState("No favourites yet","Mark a document as a favourite from its menu to find it here."));
+            else if(q.isEmpty())list.addView(emptyState("No documents yet","Add important files to keep them close and easy to find.","Add document",this::chooseDocument));
+            else list.addView(emptyState("No matching documents","Try a different title or category."));
+        }
     }
 
     private void addCategoryChip(LinearLayout row,String name){
-        MaterialButton chip=new MaterialButton(this,null,com.google.android.material.R.attr.borderlessButtonStyle);
-        chip.setText(name);chip.setTextSize(12);chip.setAllCaps(false);chip.setIcon(ContextCompat.getDrawable(this,categoryIcon(name)));chip.setIconSize(dp(17));chip.setIconPadding(dp(5));
-        if(name.equalsIgnoreCase(selectedCategory)){chip.setTextColor(ContextCompat.getColor(this,R.color.surface));chip.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.navy)));}
-        else chip.setTextColor(ContextCompat.getColor(this,R.color.ink));
-        chip.setIconTint(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,name.equalsIgnoreCase(selectedCategory)?R.color.surface:R.color.icon_foreground)));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(42));lp.rightMargin=dp(5);row.addView(chip,lp);
-        chip.setOnClickListener(v->{selectedCategory=name;if(isScreen("documents"))renderDocuments();});
+        Chip chip=new Chip(this);
+        boolean selected=!favoritesOnly&&name.equalsIgnoreCase(selectedCategory);
+        chip.setText(name);
+        chip.setTextSize(12);
+        chip.setCheckable(true);
+        chip.setChecked(selected);
+        chip.setChipIcon(ContextCompat.getDrawable(this,categoryIcon(name)));
+        chip.setChipIconVisible(true);
+        chip.setChipIconSize(dp(16));
+        chip.setIconStartPadding(dp(2));
+        chip.setIconEndPadding(dp(4));
+        chip.setChipMinHeight(dp(36));
+        chip.setChipCornerRadius(dp(18));
+        chip.setChipStrokeWidth(dp(1));
+        chip.setChipStrokeColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.line)));
+        chip.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,selected?R.color.navy:R.color.surface)));
+        chip.setTextColor(ContextCompat.getColor(this,selected?R.color.surface:R.color.ink));
+        chip.setChipIconTint(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,selected?R.color.surface:R.color.icon_foreground)));
+        chip.setEnsureMinTouchTargetSize(true);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(42));lp.rightMargin=dp(6);row.addView(chip,lp);
+        chip.setOnClickListener(v->{favoritesOnly=false;selectedCategory=name;if(isScreen("documents"))renderDocuments();});
+    }
+    private void addFavoritesChip(LinearLayout row){
+        Chip chip=new Chip(this);
+        chip.setText("Favorites");chip.setTextSize(12);chip.setCheckable(true);chip.setChecked(favoritesOnly);
+        chip.setChipIcon(ContextCompat.getDrawable(this,android.R.drawable.btn_star_big_on));chip.setChipIconVisible(true);chip.setChipIconSize(dp(16));
+        chip.setIconStartPadding(dp(2));chip.setIconEndPadding(dp(4));chip.setChipMinHeight(dp(36));chip.setChipCornerRadius(dp(18));chip.setChipStrokeWidth(dp(1));
+        chip.setChipStrokeColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.line)));
+        chip.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,favoritesOnly?R.color.navy:R.color.surface)));
+        chip.setTextColor(ContextCompat.getColor(this,favoritesOnly?R.color.surface:R.color.ink));
+        chip.setChipIconTint(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,favoritesOnly?R.color.surface:R.color.icon_foreground)));
+        chip.setEnsureMinTouchTargetSize(true);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(42));lp.rightMargin=dp(6);row.addView(chip,lp);
+        chip.setOnClickListener(v->{favoritesOnly=!favoritesOnly;selectedCategory="All";if(isScreen("documents"))renderDocuments();});
+    }
+
+    private void startVoiceSearch(){
+        Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,Locale.getDefault());
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT,"Say what you want to find");
+        try{startActivityForResult(intent,VOICE_SEARCH);}catch(ActivityNotFoundException error){toast("Voice search is not available on this device.");}
     }
     private int categoryIcon(String name){String n=name.toLowerCase(Locale.ROOT);if(n.equals("all"))return R.drawable.ic_document;if(n.contains("personal"))return R.drawable.ic_member;if(n.contains("bike")||n.contains("vehicle")||n.contains("car"))return R.drawable.ic_warranty;if(n.contains("mark")||n.contains("school")||n.contains("education"))return R.drawable.ic_document;return R.drawable.ic_folder;}
 
@@ -259,24 +428,75 @@ public class MainActivity extends AppCompatActivity {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(14), dp(10), dp(8), dp(10));
         ImageView icon = new ImageView(this);
-        icon.setImageResource(categoryIcon(doc.category));
+        icon.setImageResource(documentTypeIcon(doc));
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.icon_foreground)));
         icon.setBackgroundResource(R.drawable.bg_icon_blue);
         icon.setPadding(dp(9), dp(9), dp(9), dp(9));
         box.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout info = new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
-        info.addView(text(doc.title, 15, true, R.color.ink));
-        info.addView(text(doc.category + (doc.expiryDate == null || doc.expiryDate.isEmpty() ? "" : " · Expires " + displayDate(doc.expiryDate)), 12, false, R.color.muted));
+        TextView title=text(doc.title,15,true,R.color.ink);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        info.addView(title);
+        String owner=displayFamily(doc.familyMemberId);
+        String details=doc.category+(owner==null||owner.isEmpty()?"":" · "+owner);
+        if(doc.expiryDate!=null&&!doc.expiryDate.isEmpty())details+=" · Expires "+displayDate(doc.expiryDate);
+        TextView metadata=text(details,12,false,R.color.muted);
+        metadata.setMaxLines(2);
+        metadata.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        info.addView(metadata);
         LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, -2, 1);
         infoLp.leftMargin = dp(12); box.addView(info, infoLp);
         MaterialButton more = new MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle);
-        more.setText("•••"); more.setMinWidth(dp(40)); more.setOnClickListener(v -> showDocumentActions(doc));
+        more.setIcon(ContextCompat.getDrawable(this,R.drawable.ic_more));
+        more.setMinWidth(dp(40));
+        more.setContentDescription("Actions for "+doc.title);
+        more.setVisibility(multiSelectMode?View.GONE:View.VISIBLE);
+        more.setOnClickListener(v -> showDocumentActions(doc));
         box.addView(more);
         card.addView(box);
-        card.setOnClickListener(v -> openDocument(doc));
+        boolean selected=selectedDocumentIds.contains(doc.id);
+        if(selected){card.setCardBackgroundColor(ContextCompat.getColor(this,R.color.teal_soft));card.setStrokeColor(ContextCompat.getColor(this,R.color.teal));}
+        card.setContentDescription(doc.title+", "+details+(selected?", selected":""));
+        card.setOnClickListener(v -> {if(multiSelectMode)toggleDocumentSelection(doc);else openDocument(doc);});
+        card.setOnLongClickListener(v->{if(!multiSelectMode)multiSelectMode=true;toggleDocumentSelection(doc);return true;});
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(10);
         card.setLayoutParams(lp);
         return card;
+    }
+
+    private void toggleDocumentSelection(Document document){
+        if(selectedDocumentIds.contains(document.id))selectedDocumentIds.remove(document.id);else selectedDocumentIds.add(document.id);
+        updateDocumentSelectionUi();
+        if(documentList!=null)fillDocuments(documentList,documentSearch==null?"":documentSearch.getText().toString());
+    }
+
+    private int documentTypeIcon(Document doc){
+        String mime=doc.mimeType==null?"":doc.mimeType.toLowerCase(Locale.ROOT);
+        if(mime.contains("pdf"))return R.drawable.ic_pdf;
+        if(mime.startsWith("image/"))return R.drawable.ic_image;
+        return categoryIcon(doc.category);
+    }
+
+    private void shareSelectedDocuments(){
+        if(selectedDocumentIds.isEmpty())return;
+        ArrayList<Uri> uris=new ArrayList<>();
+        String mime=null;
+        try{
+            for(Document document:documents)if(selectedDocumentIds.contains(document.id)){
+                uris.add(DocumentStorage.shareUri(this,DocumentStorage.resolve(this,document.relativePath)));
+                if(mime==null)mime=document.mimeType;else if(!mime.equals(document.mimeType))mime="*/*";
+            }
+            if(uris.isEmpty()){toast("Select at least one document.");return;}
+            Intent send=new Intent(Intent.ACTION_SEND_MULTIPLE).setType(mime==null?"*/*":mime)
+                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM,uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ClipData clip=ClipData.newUri(getContentResolver(),"DocuVault documents",uris.get(0));
+            for(int i=1;i<uris.size();i++)clip.addItem(new ClipData.Item(uris.get(i)));
+            send.setClipData(clip);
+            startActivity(Intent.createChooser(send,"Share documents"));
+            selectedDocumentIds.clear();multiSelectMode=false;updateDocumentSelectionUi();
+            if(documentList!=null)fillDocuments(documentList,documentSearch==null?"":documentSearch.getText().toString());
+        }catch(Exception error){toast("Could not share the selected files.");}
     }
 
     private void showDocumentActions(Document doc) {
@@ -315,7 +535,13 @@ public class MainActivity extends AppCompatActivity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == CROP_DOCUMENT && resultCode == RESULT_OK && data != null) {
+        if(requestCode==VOICE_SEARCH&&resultCode==RESULT_OK&&data!=null){
+            ArrayList<String> matches=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if(matches!=null&&!matches.isEmpty()&&documentSearch!=null){
+                documentSearch.setText(matches.get(0));
+                documentSearch.setSelection(documentSearch.length());
+            }
+        } else if (requestCode == CROP_DOCUMENT && resultCode == RESULT_OK && data != null) {
             String path=data.getStringExtra("path"), mime=data.getStringExtra("mime");
             if(path!=null&&mime!=null){if(cameraRelativePath!=null)new File(getFilesDir(),cameraRelativePath).delete();cameraRelativePath=null;reviewOcrThenEdit("Scanned document",mime,path);}
         } else if(requestCode==CROP_DOCUMENT){
@@ -405,7 +631,7 @@ public class MainActivity extends AppCompatActivity {
     private void openDocument(Document doc) {
         try {
             DocumentStorage.resolve(this, doc.relativePath);
-            startActivity(new Intent(this,DocumentPreviewActivity.class).putExtra("path",doc.relativePath).putExtra("mime",doc.mimeType).putExtra("title",doc.title));
+            startActivity(new Intent(this,DocumentPreviewActivity.class).putExtra("path",doc.relativePath).putExtra("mime",doc.mimeType).putExtra("title",doc.title).putExtra("category",doc.category));
         } catch (Exception error) { toast("This document is missing from this device."); }
     }
 
@@ -476,22 +702,63 @@ public class MainActivity extends AppCompatActivity {
 
     private void renderWarranties() {
         if (currentScreen != null) contentContainer.removeView(currentScreen);
-        ScrollView scroll = section("warranties", "Warranties", "Keep track of products and the dates their cover ends.");
+        ScrollView scroll = section("warranties", "Warranties", "See what’s covered and what needs attention.");
         LinearLayout page = pageOf(scroll);
-        MaterialButton add = button("Add product"); add.setOnClickListener(v -> showProductDialog());
-        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2); addLp.topMargin = dp(18); page.addView(add, addLp);
+        int active=0,soon=0,expired=0;
+        for(Product product:products)if(selectedMemberId==0||product.familyMemberId==selectedMemberId){
+            String status=warrantyStatus(product.warrantyExpiry);
+            if("Active".equals(status))active++;else if("Expiring soon".equals(status))soon++;else if("Expired".equals(status))expired++;
+        }
+        page.addView(warrantySummary(active,soon,expired));
+        MaterialButton add = button("Add product");
+        add.setIcon(ContextCompat.getDrawable(this,R.drawable.ic_add));add.setIconSize(dp(18));add.setCornerRadius(dp(16));
+        add.setOnClickListener(v -> showProductDialog());
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2); addLp.topMargin = dp(14); page.addView(add, addLp);
+        android.widget.HorizontalScrollView filterScroll=new android.widget.HorizontalScrollView(this);filterScroll.setHorizontalScrollBarEnabled(false);filterScroll.setClipToPadding(false);
+        LinearLayout filterRow=horizontal();filterRow.setGravity(Gravity.CENTER_VERTICAL);filterScroll.addView(filterRow,new android.widget.HorizontalScrollView.LayoutParams(-2,dp(48)));
+        String[] filters={"All","Active","Expiring soon","Expired"};
+        for(String filter:filters)addFilterChip(filterRow,filter,selectedWarrantyFilter.equals(filter),()->{selectedWarrantyFilter=filter;renderWarranties();});
+        LinearLayout.LayoutParams filterLp=new LinearLayout.LayoutParams(-1,dp(50));filterLp.topMargin=dp(8);page.addView(filterScroll,filterLp);
+        int shown=0;
         for (Product product : products) {
             if (selectedMemberId != 0 && product.familyMemberId != selectedMemberId) continue;
-            StringBuilder info=new StringBuilder();
-            if(product.brand!=null&&!product.brand.isEmpty())info.append(product.brand);
-            if(product.model!=null&&!product.model.isEmpty()){if(info.length()>0)info.append(" · ");info.append(product.model);}
-            if(info.length()>0)info.append("\n");
-            if(product.purchaseDate!=null&&!product.purchaseDate.isEmpty())info.append("Purchased ").append(displayDate(product.purchaseDate)).append("\n");
-            if(product.warrantyExpiry==null||product.warrantyExpiry.isEmpty())info.append("Warranty date not added");
-            else info.append("Warranty ").append(warrantyStatus(product.warrantyExpiry)).append(" · expires ").append(displayDate(product.warrantyExpiry)).append(" at ").append(formatTime(product.warrantyReminderTime));
-            page.addView(dataRow(product.name, info.toString(), () -> showProductActions(product)));
+            String status=warrantyStatus(product.warrantyExpiry);
+            if(!"All".equals(selectedWarrantyFilter)&&!selectedWarrantyFilter.equals(status))continue;
+            shown++;
+            page.addView(productRow(product,status));
         }
-        if (products.isEmpty()) page.addView(emptyState("No products yet", "Add a product and its warranty expiry date to track cover."));
+        if (shown == 0) {
+            if("All".equals(selectedWarrantyFilter))page.addView(emptyState("No products yet", "Add a product to keep its warranty dates handy.","Add product",this::showProductDialog));
+            else page.addView(emptyState("No "+selectedWarrantyFilter.toLowerCase(Locale.ROOT)+" warranties","Try another status filter."));
+        }
+    }
+
+    private View warrantySummary(int active,int soon,int expired){
+        MaterialCardView card=card();LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(12),dp(12),dp(12));
+        addSummaryMetric(row,String.valueOf(active),"Active",R.color.teal);
+        addSummaryMetric(row,String.valueOf(soon),"Expiring",R.color.amber);
+        addSummaryMetric(row,String.valueOf(expired),"Expired",R.color.danger);
+        card.addView(row);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(14);card.setLayoutParams(lp);return card;
+    }
+    private void addSummaryMetric(LinearLayout row,String count,String label,int color){
+        LinearLayout metric=new LinearLayout(this);metric.setOrientation(LinearLayout.VERTICAL);metric.setGravity(Gravity.CENTER);TextView number=text(count,19,true,color);number.setGravity(Gravity.CENTER);metric.addView(number);TextView caption=text(label,11,false,R.color.muted);caption.setGravity(Gravity.CENTER);metric.addView(caption);row.addView(metric,new LinearLayout.LayoutParams(0,-2,1));
+    }
+    private void addFilterChip(LinearLayout row,String label,boolean selected,Runnable action){
+        Chip chip=new Chip(this);chip.setText(label);chip.setTextSize(12);chip.setCheckable(true);chip.setChecked(selected);chip.setChipMinHeight(dp(36));chip.setChipCornerRadius(dp(18));chip.setChipStrokeWidth(dp(1));chip.setChipStrokeColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.line)));chip.setChipBackgroundColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,selected?R.color.navy:R.color.surface)));chip.setTextColor(ContextCompat.getColor(this,selected?R.color.surface:R.color.ink));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(42));lp.rightMargin=dp(6);row.addView(chip,lp);chip.setOnClickListener(v->action.run());
+    }
+    private View productRow(Product product,String status){
+        MaterialCardView card=card();LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(14),dp(14),dp(10),dp(14));
+        boolean expiring="Expiring soon".equals(status),expired="Expired".equals(status);
+        ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_warranty);icon.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.icon_foreground)));icon.setBackgroundResource(expiring||expired?R.drawable.bg_icon_amber:R.drawable.bg_icon_teal);icon.setPadding(dp(9),dp(9),dp(9),dp(9));row.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);TextView name=text(product.name,15,true,R.color.ink);name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);details.addView(name);
+        String meta=(product.brand==null?"":product.brand)+(product.model==null||product.model.isEmpty()?"":" · "+product.model);
+        if(meta.isEmpty())meta="Product warranty";
+        details.addView(text(meta,12,false,R.color.muted));
+        if(product.warrantyExpiry!=null&&!product.warrantyExpiry.isEmpty())details.addView(text("Ends "+displayDate(product.warrantyExpiry)+" · "+formatTime(product.warrantyReminderTime),12,false,R.color.muted));
+        LinearLayout.LayoutParams detailLp=new LinearLayout.LayoutParams(0,-2,1);detailLp.leftMargin=dp(12);row.addView(details,detailLp);
+        int badgeColor=expired?R.color.danger:expiring?R.color.amber:R.color.teal;
+        TextView badge=text(status,10,true,badgeColor);badge.setPadding(dp(8),dp(5),dp(8),dp(5));badge.setBackgroundResource(expired?R.drawable.bg_status_danger:expiring?R.drawable.bg_status_amber:R.drawable.bg_status_teal);row.addView(badge);
+        card.addView(row);card.setContentDescription(product.name+", "+status+(product.warrantyExpiry==null?"":"; ends "+displayDate(product.warrantyExpiry)));card.setOnClickListener(v->showProductActions(product));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);card.setLayoutParams(lp);return card;
     }
 
     private void showProductDialog() { showProductDialog(null); }
@@ -528,25 +795,35 @@ public class MainActivity extends AppCompatActivity {
 
     private void renderReminders() {
         if (currentScreen != null) contentContainer.removeView(currentScreen);
-        ScrollView scroll = section("reminders", "Reminders", "Dates you want DocuVault to keep an eye on.");
+        ScrollView scroll = section("reminders", "Reminders", "Important dates, all in one place.");
         LinearLayout page = pageOf(scroll);
-        MaterialButton add = button("Add reminder"); add.setOnClickListener(v -> showReminderDialog());
-        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2); addLp.topMargin = dp(18); page.addView(add, addLp);
-        int shown = 0;
-        for (Reminder reminder : reminders) {
-            if (selectedMemberId != 0 && reminder.familyMemberId != selectedMemberId) continue;
-            shown++;
-            LinearLayout row = horizontal(); row.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout info = new LinearLayout(this); info.setOrientation(LinearLayout.VERTICAL);
-            info.addView(text(reminder.title, 15, true, R.color.ink)); info.addView(text(displayDate(reminder.reminderDate) + " · " + formatTime(reminder.reminderTime), 13, false, R.color.muted));
-            row.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
-            MaterialButton edit=smallButton("Edit");edit.setOnClickListener(v->showReminderDialog(reminder));row.addView(edit);
-            MaterialButton delete = smallButton("Delete"); delete.setOnClickListener(v -> new MaterialAlertDialogBuilder(this).setMessage("Delete this reminder?").setNegativeButton("Cancel", null).setPositiveButton("Delete", (d,w) -> { cancelReminder((int) reminder.id); DocuVaultDatabase.DATABASE_EXECUTOR.execute(() -> database.reminderDao().delete(reminder.id)); }).show());
-            row.addView(delete); page.addView(row);
-            View divider = new View(this); divider.setBackgroundColor(ContextCompat.getColor(this, R.color.line));
-            LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(-1, dp(1)); page.addView(divider, lineLp);
-        }
-        if (shown == 0) page.addView(emptyState("Nothing to remind you about yet", "Add an expiry date or a reminder for an important day."));
+        MaterialButton add = button("Add reminder");add.setIcon(ContextCompat.getDrawable(this,R.drawable.ic_add));add.setIconSize(dp(18));add.setCornerRadius(dp(16));add.setOnClickListener(v -> showReminderDialog());
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2); addLp.topMargin = dp(16); page.addView(add, addLp);
+        List<Reminder> overdue=new ArrayList<>(),upcoming=new ArrayList<>(),completed=new ArrayList<>();
+        for(Reminder reminder:reminders)if(selectedMemberId==0||reminder.familyMemberId==selectedMemberId){if(reminder.completed)completed.add(reminder);else if(reminder.reminderDate.compareTo(today())<0)overdue.add(reminder);else upcoming.add(reminder);}
+        if(!overdue.isEmpty()){page.addView(sectionLabel("Overdue"));for(Reminder reminder:overdue)page.addView(reminderRow(reminder,true));}
+        if(!upcoming.isEmpty()){page.addView(sectionLabel("Upcoming"));for(Reminder reminder:upcoming)page.addView(reminderRow(reminder,false));}
+        if(!completed.isEmpty()){page.addView(sectionLabel("Completed"));for(Reminder reminder:completed)page.addView(reminderRow(reminder,false));}
+        if(overdue.isEmpty()&&upcoming.isEmpty()&&completed.isEmpty())page.addView(emptyState("Nothing coming up","Add an important date and DocuVault will remind you.","Add reminder",this::showReminderDialog));
+    }
+
+    private View reminderRow(Reminder reminder,boolean overdue){
+        MaterialCardView card=card();LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(14),dp(12),dp(8),dp(12));
+        ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_calendar);icon.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.icon_foreground)));icon.setBackgroundResource(overdue?R.drawable.bg_icon_amber:R.drawable.bg_icon_blue);icon.setPadding(dp(9),dp(9),dp(9),dp(9));row.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);TextView title=text(reminder.title,14,true,R.color.ink);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);details.addView(title);details.addView(text(displayDate(reminder.reminderDate)+" · "+formatTime(reminder.reminderTime),12,false,R.color.muted));
+        LinearLayout.LayoutParams detailsLp=new LinearLayout.LayoutParams(0,-2,1);detailsLp.leftMargin=dp(12);row.addView(details,detailsLp);
+        if(overdue){TextView badge=text("Overdue",10,true,R.color.amber);badge.setPadding(dp(8),dp(5),dp(8),dp(5));badge.setBackgroundResource(R.drawable.bg_status_amber);row.addView(badge);}
+        MaterialButton more=new MaterialButton(this,null,com.google.android.material.R.attr.borderlessButtonStyle);more.setIcon(ContextCompat.getDrawable(this,R.drawable.ic_more));more.setContentDescription("Reminder actions");more.setOnClickListener(v->showReminderActions(reminder));row.addView(more);
+        card.addView(row);card.setOnClickListener(v->showReminderDialog(reminder));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);card.setLayoutParams(lp);return card;
+    }
+
+    private void showReminderActions(Reminder reminder){
+        String completeAction=reminder.completed?"Mark as upcoming":"Mark completed";
+        new MaterialAlertDialogBuilder(this).setTitle(reminder.title).setItems(new String[]{"Edit",completeAction,"Delete"},(dialog,which)->{
+            if(which==0)showReminderDialog(reminder);
+            else if(which==1){Reminder updated=new Reminder(reminder.title,reminder.reminderDate,reminder.reminderTime,reminder.familyMemberId,!reminder.completed);updated.id=reminder.id;DocuVaultDatabase.DATABASE_EXECUTOR.execute(()->{database.reminderDao().update(updated);if(updated.completed)cancelReminder((int)updated.id);else scheduleReminder(updated.id,updated);});}
+            else new MaterialAlertDialogBuilder(this).setMessage("Delete this reminder?").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{cancelReminder((int)reminder.id);DocuVaultDatabase.DATABASE_EXECUTOR.execute(()->database.reminderDao().delete(reminder.id));}).show();
+        }).show();
     }
 
     private void showReminderDialog() {
@@ -639,19 +916,23 @@ public class MainActivity extends AppCompatActivity {
 
     private void renderSettings() {
         if (currentScreen != null) contentContainer.removeView(currentScreen);
-        ScrollView scroll = section("settings", "Settings", "Your files stay in private storage on this device.");
+        ScrollView scroll = section("settings", "Settings", "Make DocuVault work the way you do.");
         LinearLayout page = pageOf(scroll);
+        page.addView(sectionLabel("Preferences"));
         page.addView(dataRow("Appearance", "Choose light or dark display", () -> new MaterialAlertDialogBuilder(this).setTitle("Appearance").setItems(new String[]{"System default", "Light", "Dark"}, (d,w) -> {
             int mode = w == 0 ? AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM : (w == 1 ? AppCompatDelegate.MODE_NIGHT_NO : AppCompatDelegate.MODE_NIGHT_YES);
             getPreferences(MODE_PRIVATE).edit().putInt("night_mode", mode).apply(); AppCompatDelegate.setDefaultNightMode(mode);
         }).show()));
+        page.addView(sectionLabel("Notifications"));
         page.addView(dataRow("Notifications", notificationStatus(), this::openNotificationSettings));
         page.addView(dataRow("Send a test notification", "Check that DocuVault notifications can reach this device", this::testNotification));
         page.addView(dataRow("Expiry reminder schedule", "Start "+getPreferences(MODE_PRIVATE).getInt("expiry_lead_days",7)+" days before · repeat every "+getPreferences(MODE_PRIVATE).getInt("expiry_interval_hours",6)+" hours", this::showExpiryScheduleDialog));
-        page.addView(dataRow("Document categories", categories.size()+" categories · Manage categories", this::showCategoryManager));
+        page.addView(sectionLabel("People and categories"));
+        page.addView(dataRow("Document categories", categories.size()+" "+(categories.size()==1?"category":"categories")+" · Manage categories", this::showCategoryManager));
         page.addView(dataRow("Family members", familyMembers.size() + " people on this device", this::showFamilyPicker));
+        page.addView(sectionLabel("About"));
         page.addView(dataRow("About DocuVault", "Documents and reminders stay on this device. Sharing only happens when you choose Share.", () -> new MaterialAlertDialogBuilder(this).setTitle("About DocuVault").setMessage("DocuVault keeps your documents in this app’s private storage. Back up important files yourself. If you uninstall the app, its local files are removed.").setPositiveButton("Got it", null).show()));
-        page.addView(text("Storage used by saved files: " + storageUsage(), 13, false, R.color.muted));
+        TextView storage=text("Storage used by saved files: "+storageUsage(),12,false,R.color.muted);LinearLayout.LayoutParams storageLp=new LinearLayout.LayoutParams(-1,-2);storageLp.topMargin=dp(10);storage.setPadding(dp(4),dp(5),dp(4),dp(14));page.addView(storage,storageLp);
     }
 
     private String notificationStatus(){
@@ -734,7 +1015,19 @@ public class MainActivity extends AppCompatActivity {
         TextView docs=findViewById(R.id.documentCount), warranties=findViewById(R.id.warrantyCount);
         int totalDocuments=0; for(Document d:documents)if(selectedMemberId==0||d.familyMemberId==selectedMemberId)totalDocuments++;
         if(docs!=null)docs.setText(String.valueOf(totalDocuments));
-        if(warranties!=null){int active=0;String today=today();for(Product p:products)if((selectedMemberId==0||p.familyMemberId==selectedMemberId)&&p.warrantyExpiry!=null&&p.warrantyExpiry.compareTo(today)>=0)active++;warranties.setText(String.valueOf(active));}
+        int active=0, expiring=0;
+        for(Product p:products)if((selectedMemberId==0||p.familyMemberId==selectedMemberId)&&p.warrantyExpiry!=null&&!p.warrantyExpiry.isEmpty()&&p.warrantyExpiry.compareTo(today())>=0){active++;if(daysUntil(p.warrantyExpiry)<=30)expiring++;}
+        if(warranties!=null)warranties.setText(String.valueOf(active));
+        TextView expiringText=findViewById(R.id.homeExpiringSubtitle);
+        if(expiringText!=null)expiringText.setText(expiring==0?"No warranties ending in the next 30 days":expiring+" warranty"+(expiring==1?"":"ies")+" ending in the next 30 days");
+    }
+
+    private String greetingText(){
+        int hour=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        return hour<12?"Good morning":hour<18?"Good afternoon":"Good evening";
+    }
+    private int daysUntil(String iso){
+        try{SimpleDateFormat format=new SimpleDateFormat("yyyy-MM-dd",Locale.US);format.setLenient(false);long end=format.parse(iso).getTime();Calendar start=Calendar.getInstance();start.set(Calendar.HOUR_OF_DAY,0);start.set(Calendar.MINUTE,0);start.set(Calendar.SECOND,0);start.set(Calendar.MILLISECOND,0);return (int)((end-start.getTimeInMillis())/(24L*60*60*1000));}catch(Exception e){return Integer.MAX_VALUE;}
     }
 
     private void showDatePicker(EditText output) {
@@ -814,14 +1107,33 @@ public class MainActivity extends AppCompatActivity {
 
     private void saveSelectedMember(long id){selectedMemberId=id;getPreferences(MODE_PRIVATE).edit().putLong("selected_member_id",id).apply();if(memberButton!=null)memberButton.setText(id==0?"Everyone":displayFamily(id));updateDashboardCounts();renderHomeRecent();renderHomeReminders();}
 
-    private View dataRow(String title,String detail,Runnable action){MaterialCardView c=card();LinearLayout b=new LinearLayout(this);b.setOrientation(LinearLayout.VERTICAL);b.setPadding(dp(16),dp(14),dp(16),dp(14));b.addView(text(title,15,true,R.color.ink));TextView sub=text(detail,13,false,R.color.muted);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(4);b.addView(sub,p);c.addView(b);c.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(10);c.setLayoutParams(lp);return c;}
-    private View emptyState(String title,String subtitle){LinearLayout b=new LinearLayout(this);b.setOrientation(LinearLayout.VERTICAL);b.setGravity(Gravity.CENTER);b.setPadding(dp(20),dp(42),dp(20),dp(36));b.addView(text(title,16,true,R.color.ink));TextView s=text(subtitle,13,false,R.color.muted);s.setGravity(Gravity.CENTER);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);b.addView(s,p);return b;}
-    private MaterialCardView card(){MaterialCardView c=new MaterialCardView(this);c.setCardBackgroundColor(ContextCompat.getColor(this,R.color.surface));c.setStrokeColor(ContextCompat.getColor(this,R.color.line));c.setStrokeWidth(dp(1));c.setRadius(dp(18));c.setCardElevation(0);return c;}
+    private TextView sectionLabel(String value){TextView label=text(value,13,true,R.color.muted);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(18);lp.bottomMargin=dp(2);label.setLayoutParams(lp);return label;}
+    private int settingIcon(String title){String value=title.toLowerCase(Locale.ROOT);if(value.contains("notification"))return R.drawable.ic_bell;if(value.contains("reminder")||value.contains("expiry"))return R.drawable.ic_calendar;if(value.contains("family")||value.contains("people"))return R.drawable.ic_member;if(value.contains("categor"))return R.drawable.ic_folder;if(value.contains("about"))return R.drawable.ic_vault;return R.drawable.ic_settings;}
+    private View dataRow(String title,String detail,Runnable action){
+        MaterialCardView card=card();
+        LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(14),dp(13),dp(12),dp(13));
+        ImageView icon=new ImageView(this);icon.setImageResource(settingIcon(title));icon.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.icon_foreground)));icon.setBackgroundResource(R.drawable.bg_icon_blue);icon.setPadding(dp(9),dp(9),dp(9),dp(9));row.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);TextView heading=text(title,14,true,R.color.ink);labels.addView(heading);TextView sub=text(detail,12,false,R.color.muted);sub.setMaxLines(3);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams subLp=new LinearLayout.LayoutParams(-1,-2);subLp.topMargin=dp(3);labels.addView(sub,subLp);
+        LinearLayout.LayoutParams labelLp=new LinearLayout.LayoutParams(0,-2,1);labelLp.leftMargin=dp(12);row.addView(labels,labelLp);
+        ImageView chevron=new ImageView(this);chevron.setImageResource(R.drawable.ic_chevron_right);chevron.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.muted)));row.addView(chevron,new LinearLayout.LayoutParams(dp(20),dp(20)));
+        card.addView(row);card.setClickable(true);card.setFocusable(true);card.setContentDescription(title+". "+detail);card.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(7);card.setLayoutParams(lp);return card;
+    }
+    private View emptyState(String title,String subtitle){return emptyState(title,subtitle,null,null);}
+    private View emptyState(String title,String subtitle,String action,Runnable onAction){
+        MaterialCardView card=card();
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setGravity(Gravity.CENTER);content.setPadding(dp(22),dp(26),dp(22),dp(24));
+        ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_folder);icon.setImageTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.icon_foreground)));icon.setBackgroundResource(R.drawable.bg_icon_blue);icon.setPadding(dp(11),dp(11),dp(11),dp(11));icon.setContentDescription("");content.addView(icon,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        TextView titleView=text(title,16,true,R.color.ink);titleView.setGravity(Gravity.CENTER);LinearLayout.LayoutParams titleLp=new LinearLayout.LayoutParams(-1,-2);titleLp.topMargin=dp(13);content.addView(titleView,titleLp);
+        TextView description=text(subtitle,13,false,R.color.muted);description.setGravity(Gravity.CENTER);LinearLayout.LayoutParams descriptionLp=new LinearLayout.LayoutParams(-1,-2);descriptionLp.topMargin=dp(5);content.addView(description,descriptionLp);
+        if(action!=null&&onAction!=null){MaterialButton button=button(action);button.setOnClickListener(v->onAction.run());LinearLayout.LayoutParams actionLp=new LinearLayout.LayoutParams(-2,-2);actionLp.topMargin=dp(14);content.addView(button,actionLp);}
+        card.addView(content);LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2);cardLp.topMargin=dp(14);card.setLayoutParams(cardLp);return card;
+    }
+    private MaterialCardView card(){MaterialCardView c=new MaterialCardView(this);c.setCardBackgroundColor(ContextCompat.getColor(this,R.color.surface));c.setStrokeColor(ContextCompat.getColor(this,R.color.line));c.setStrokeWidth(dp(1));c.setRadius(dp(20));c.setCardElevation(0);c.setRippleColor(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.teal_soft)));return c;}
     private LinearLayout horizontal(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);return l;}
-    private LinearLayout form(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(24),dp(8),dp(24),0);return l;}
-    private EditText field(String hint,String value){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setTextSize(15);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(54));p.topMargin=dp(5);e.setLayoutParams(p);return e;}
+    private LinearLayout form(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(20),dp(8),dp(20),dp(2));return l;}
+    private EditText field(String hint,String value){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setTextSize(15);e.setTextColor(ContextCompat.getColor(this,R.color.ink));e.setHintTextColor(ContextCompat.getColor(this,R.color.muted));e.setBackgroundResource(R.drawable.bg_input_field);e.setPadding(dp(14),0,dp(14),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(56));p.topMargin=dp(8);e.setLayoutParams(p);return e;}
     private TextView text(String value,int sp,boolean bold,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(sp);t.setTextColor(ContextCompat.getColor(this,color));if(bold)t.setTypeface(null,1);return t;}
-    private MaterialButton button(String label){MaterialButton b=new MaterialButton(this);b.setText(label);return b;}
+    private MaterialButton button(String label){MaterialButton b=new MaterialButton(this);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setCornerRadius(dp(16));b.setMinHeight(dp(48));b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this,R.color.navy)));b.setTextColor(ContextCompat.getColor(this,R.color.surface));return b;}
     private MaterialButton smallButton(String label){MaterialButton b=new MaterialButton(this,null,com.google.android.material.R.attr.borderlessButtonStyle);b.setText(label);b.setTextSize(11);return b;}
     private void addSpace(LinearLayout parent,int height){View v=new View(this);parent.addView(v,new LinearLayout.LayoutParams(1,dp(height)));}
     private int dp(int value){return (int)(value*getResources().getDisplayMetrics().density+.5f);}
