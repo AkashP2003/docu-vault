@@ -1159,7 +1159,19 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private boolean canInstallPackages(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
+    private boolean canInstallPackages(){
+        if(Build.VERSION.SDK_INT<26)return true;
+        try{
+            return getPackageManager().canRequestPackageInstalls();
+        }catch(SecurityException error){
+            // Some Android builds throw here when the installed APK predates the
+            // install permission in its manifest. Treat that as permission off so
+            // the user is sent to Android's per-app setting instead of seeing a
+            // misleading APK verification failure.
+            android.util.Log.w("DocuVaultUpdates","Android rejected the install permission check; opening install-source settings",error);
+            return false;
+        }
+    }
     private void installPendingUpdate(){
         if(pendingInstallPath==null)return;
         File apk=new File(pendingInstallPath);
