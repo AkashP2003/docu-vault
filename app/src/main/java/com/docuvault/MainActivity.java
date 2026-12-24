@@ -1,17 +1,24 @@
 package com.docuvault;
 
 import android.app.AlarmManager;
+import android.app.DownloadManager;
 import android.app.DatePickerDialog;
 import android.app.PendingIntent;
 import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
+import android.database.Cursor;
 import android.provider.Settings;
 import android.content.ClipData;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInfo;
+import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
 import android.text.Editable;
@@ -43,6 +50,8 @@ import com.docuvault.data.entity.FamilyMember;
 import com.docuvault.data.entity.Product;
 import com.docuvault.data.entity.Reminder;
 import com.docuvault.storage.DocumentStorage;
+import com.docuvault.update.GitHubUpdateChecker;
+import com.docuvault.update.UpdateConfig;
 import com.docuvault.viewmodel.FamilyMemberViewModel;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
@@ -55,6 +64,7 @@ import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.io.File;
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -62,9 +72,11 @@ import java.util.Date;
 import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.security.MessageDigest;
 
 /** Main host for the offline-first DocuVault screens and actions. */
 public class MainActivity extends AppCompatActivity {
@@ -72,6 +84,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int CAPTURE_DOCUMENT = 41;
     private static final int CROP_DOCUMENT = 42;
     private static final int VOICE_SEARCH = 43;
+    private static final int INSTALL_UPDATE = 44;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private DocuVaultDatabase database;
     private FamilyMemberViewModel familyViewModel;
@@ -96,6 +109,19 @@ public class MainActivity extends AppCompatActivity {
     private TextView selectionCountLabel;
     private MaterialButton selectionModeButton, shareSelectedButton;
     private String selectedWarrantyFilter="All";
+    private final ExecutorService updateIo=Executors.newSingleThreadExecutor();
+    private final Handler updateHandler=new Handler(Looper.getMainLooper());
+    private androidx.appcompat.app.AlertDialog updateCheckDialog,downloadDialog;
+    private long activeDownloadId=-1;
+    private File activeDownloadFile;
+    private GitHubUpdateChecker.Release downloadingRelease;
+    private GitHubUpdateChecker.Release pendingUpdatePrompt;
+    private String pendingInstallPath;
+    private boolean waitingForInstallPermission;
+    private boolean updateCheckRunning;
+    private android.widget.ProgressBar downloadProgressBar;
+    private TextView downloadProgressText;
+    private final Runnable downloadPoll=this::pollUpdateDownload;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -179,6 +205,7 @@ public class MainActivity extends AppCompatActivity {
         }
         navigation.setOnItemSelectedListener(item -> { navigate(item.getItemId()); return true; });
         navigation.setSelectedItemId(R.id.nav_home);
+        checkForUpdates(false);
     }
 
     private boolean isScreen(String name) { return currentScreen != null && name.equals(currentScreen.getTag()); }
@@ -562,6 +589,8 @@ public class MainActivity extends AppCompatActivity {
                 startActivityForResult(new Intent(this,CropActivity.class).putExtra("path",cameraRelativePath),CROP_DOCUMENT);
             }
             else if (cameraRelativePath != null) { new File(getFilesDir(), cameraRelativePath).delete(); cameraRelativePath = null; }
+        } else if(requestCode==INSTALL_UPDATE&&resultCode!=RESULT_OK){
+            toast("Installation was cancelled or didn't complete.");
         }
     }
 
@@ -931,8 +960,238 @@ public class MainActivity extends AppCompatActivity {
         page.addView(dataRow("Document categories", categories.size()+" "+(categories.size()==1?"category":"categories")+" · Manage categories", this::showCategoryManager));
         page.addView(dataRow("Family members", familyMembers.size() + " people on this device", this::showFamilyPicker));
         page.addView(sectionLabel("About"));
+        page.addView(dataRow("Check for Updates", "Current version "+installedVersionName()+" · Check GitHub for a newer APK", () -> checkForUpdates(true)));
         page.addView(dataRow("About DocuVault", "Documents and reminders stay on this device. Sharing only happens when you choose Share.", () -> new MaterialAlertDialogBuilder(this).setTitle("About DocuVault").setMessage("DocuVault keeps your documents in this app’s private storage. Back up important files yourself. If you uninstall the app, its local files are removed.").setPositiveButton("Got it", null).show()));
         TextView storage=text("Storage used by saved files: "+storageUsage(),12,false,R.color.muted);LinearLayout.LayoutParams storageLp=new LinearLayout.LayoutParams(-1,-2);storageLp.topMargin=dp(10);storage.setPadding(dp(4),dp(5),dp(4),dp(14));page.addView(storage,storageLp);
+    }
+
+    private void checkForUpdates(boolean manual) {
+        android.content.SharedPreferences prefs=getSharedPreferences(UpdateConfig.PREFERENCES_NAME,MODE_PRIVATE);
+        long now=System.currentTimeMillis();
+        if(!manual&&now-prefs.getLong(UpdateConfig.KEY_LAST_CHECK_MILLIS,0)<UpdateConfig.AUTOMATIC_CHECK_INTERVAL_MILLIS)return;
+        if(updateCheckRunning){if(manual)toast("Already checking for updates.");return;}
+        updateCheckRunning=true;
+        prefs.edit().putLong(UpdateConfig.KEY_LAST_CHECK_MILLIS,now).apply();
+        if(manual)showUpdateCheckProgress();
+        long installedCode=installedVersionCode();
+        updateIo.execute(()->{
+            try{
+                GitHubUpdateChecker.Release release=GitHubUpdateChecker.checkLatest();
+                runOnUiThread(()->{
+                    updateCheckRunning=false;
+                    if(updateCheckDialog!=null){updateCheckDialog.dismiss();updateCheckDialog=null;}
+                    if(isFinishing()||isDestroyed())return;
+                    if(release.versionCode<=installedCode){
+                        if(manual)new MaterialAlertDialogBuilder(this).setTitle("You're up to date")
+                                .setMessage("DocuVault "+installedVersionName()+" is the latest version available.")
+                                .setPositiveButton("OK",null).show();
+                    }else{
+                        android.content.SharedPreferences updatePrefs=getSharedPreferences(UpdateConfig.PREFERENCES_NAME,MODE_PRIVATE);
+                        long lastNotified=updatePrefs.getLong(UpdateConfig.KEY_LAST_NOTIFIED_VERSION_CODE,0);
+                        if(manual||release.versionCode>lastNotified){
+                            if(getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))showAvailableUpdate(release);
+                            else pendingUpdatePrompt=release;
+                        }
+                    }
+                });
+            }catch(Exception error){
+                android.util.Log.w("DocuVaultUpdates","Unable to check GitHub release information",error);
+                runOnUiThread(()->{
+                    updateCheckRunning=false;
+                    if(updateCheckDialog!=null){updateCheckDialog.dismiss();updateCheckDialog=null;}
+                    if(manual&&!isFinishing()&&!isDestroyed())new MaterialAlertDialogBuilder(this)
+                            .setTitle("Couldn't check for updates").setMessage(error.getMessage()==null?"Try again later.":error.getMessage())
+                            .setPositiveButton("OK",null).show();
+                });
+            }
+        });
+    }
+
+    private void showUpdateCheckProgress(){
+        LinearLayout content=new LinearLayout(this);content.setGravity(Gravity.CENTER_VERTICAL);content.setPadding(dp(24),dp(8),dp(24),dp(8));
+        android.widget.ProgressBar spinner=new android.widget.ProgressBar(this);spinner.setIndeterminate(true);content.addView(spinner,new LinearLayout.LayoutParams(dp(28),dp(28)));
+        TextView label=text("Checking GitHub releases…",14,false,R.color.ink);LinearLayout.LayoutParams labelLp=new LinearLayout.LayoutParams(-2,-2);labelLp.leftMargin=dp(16);content.addView(label,labelLp);
+        updateCheckDialog=new MaterialAlertDialogBuilder(this).setTitle("Check for Updates").setView(content).setCancelable(false).show();
+    }
+
+    private void showAvailableUpdate(GitHubUpdateChecker.Release release){
+        getSharedPreferences(UpdateConfig.PREFERENCES_NAME,MODE_PRIVATE).edit()
+                .putLong(UpdateConfig.KEY_LAST_NOTIFIED_VERSION_CODE,release.versionCode).apply();
+        StringBuilder message=new StringBuilder();
+        message.append("Installed version: ").append(installedVersionName()).append(" (versionCode ").append(installedVersionCode()).append(")\n")
+                .append("Available version: ").append(release.versionName).append(" (versionCode ").append(release.versionCode).append(")");
+        if(!release.releaseNotes.isEmpty())message.append("\n\nRelease notes\n").append(release.releaseNotes);
+        new MaterialAlertDialogBuilder(this).setTitle("DocuVault update available")
+                .setMessage(message.toString())
+                .setPositiveButton("Update Now",(dialog,which)->downloadUpdate(release))
+                .setNegativeButton("Later",null).show();
+    }
+
+    private void downloadUpdate(GitHubUpdateChecker.Release release){
+        try{
+            File directory=getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if(directory==null)throw new IOException("Android could not open the update download folder.");
+            if(!directory.exists()&&!directory.mkdirs())throw new IOException("Android could not create the update download folder.");
+            File destination=new File(directory,String.format(Locale.ROOT,UpdateConfig.APK_ASSET_NAME_PATTERN,release.tagName));
+            if(destination.exists()&&!destination.delete())throw new IOException("Please remove the previous update file and try again.");
+            DownloadManager manager=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+            if(manager==null)throw new IOException("Android downloads are unavailable on this device.");
+            DownloadManager.Request request=new DownloadManager.Request(Uri.parse(release.apkUrl))
+                    .setTitle("DocuVault update "+release.versionName)
+                    .setDescription("Downloading the verified app update")
+                    .setMimeType("application/vnd.android.package-archive")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                    .setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,destination.getName());
+            activeDownloadId=manager.enqueue(request);
+            activeDownloadFile=destination;downloadingRelease=release;
+            showDownloadProgress();
+            updateHandler.post(downloadPoll);
+        }catch(Exception error){
+            android.util.Log.w("DocuVaultUpdates","Could not start APK download",error);
+            new MaterialAlertDialogBuilder(this).setTitle("Download couldn't start")
+                    .setMessage(error.getMessage()==null?"Check available storage and try again.":error.getMessage())
+                    .setPositiveButton("OK",null).show();
+        }
+    }
+
+    private void showDownloadProgress(){
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(24),dp(8),dp(24),dp(8));
+        downloadProgressText=text("Starting download…",13,false,R.color.muted);content.addView(downloadProgressText);
+        downloadProgressBar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);downloadProgressBar.setMax(100);downloadProgressBar.setIndeterminate(true);
+        LinearLayout.LayoutParams progressLp=new LinearLayout.LayoutParams(-1,dp(8));progressLp.topMargin=dp(14);content.addView(downloadProgressBar,progressLp);
+        downloadDialog=new MaterialAlertDialogBuilder(this).setTitle("Downloading update")
+                .setView(content).setNegativeButton("Cancel",(dialog,which)->cancelUpdateDownload())
+                .setCancelable(false).show();
+    }
+
+    private void pollUpdateDownload(){
+        if(activeDownloadId<0||isFinishing())return;
+        DownloadManager manager=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+        if(manager==null){failUpdateDownload("Android downloads are unavailable on this device.");return;}
+        try(Cursor cursor=manager.query(new DownloadManager.Query().setFilterById(activeDownloadId))){
+            if(cursor==null||!cursor.moveToFirst()){failUpdateDownload("The APK download could not be found.");return;}
+            int status=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+            long downloaded=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            long total=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+            if(status==DownloadManager.STATUS_SUCCESSFUL){
+                updateHandler.removeCallbacks(downloadPoll);
+                if(downloadDialog!=null){downloadDialog.dismiss();downloadDialog=null;}
+                activeDownloadId=-1;downloadProgressBar=null;downloadProgressText=null;
+                verifyDownloadedUpdate(activeDownloadFile,downloadingRelease);
+                return;
+            }
+            if(status==DownloadManager.STATUS_FAILED){
+                int reason=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+                failUpdateDownload(downloadFailureMessage(reason));return;
+            }
+            if(downloadProgressText!=null&&downloadProgressBar!=null){
+                if(total>0){downloadProgressBar.setIndeterminate(false);downloadProgressBar.setProgress((int)Math.min(100,downloaded*100/total));downloadProgressText.setText("Downloaded "+android.text.format.Formatter.formatShortFileSize(this,downloaded)+" of "+android.text.format.Formatter.formatShortFileSize(this,total));}
+                else{downloadProgressBar.setIndeterminate(true);downloadProgressText.setText("Waiting for download…");}
+            }
+            updateHandler.postDelayed(downloadPoll,500);
+        }catch(Exception error){
+            android.util.Log.w("DocuVaultUpdates","Could not read APK download status",error);
+            failUpdateDownload("The download status could not be checked. Try again.");
+        }
+    }
+
+    private String downloadFailureMessage(int reason){
+        if(reason==DownloadManager.ERROR_INSUFFICIENT_SPACE)return "There isn't enough free storage to download the update.";
+        if(reason==DownloadManager.ERROR_CANNOT_RESUME)return "The download stopped. Please try again on a stable connection.";
+        if(reason==DownloadManager.ERROR_FILE_ERROR||reason==DownloadManager.ERROR_DEVICE_NOT_FOUND)return "Android couldn't save the update file. Check device storage and try again.";
+        if(reason==DownloadManager.ERROR_HTTP_DATA_ERROR||reason==DownloadManager.ERROR_UNHANDLED_HTTP_CODE)return "GitHub could not provide the APK. Please try again later.";
+        return "The download failed. Check your connection and try again.";
+    }
+
+    private void failUpdateDownload(String message){
+        updateHandler.removeCallbacks(downloadPoll);
+        DownloadManager manager=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+        if(manager!=null&&activeDownloadId>=0)manager.remove(activeDownloadId);
+        activeDownloadId=-1;
+        if(activeDownloadFile!=null)activeDownloadFile.delete();
+        if(downloadDialog!=null){downloadDialog.dismiss();downloadDialog=null;}
+        downloadProgressBar=null;downloadProgressText=null;
+        if(!isFinishing())new MaterialAlertDialogBuilder(this).setTitle("Update download failed").setMessage(message).setPositiveButton("OK",null).show();
+    }
+
+    private void cancelUpdateDownload(){
+        updateHandler.removeCallbacks(downloadPoll);
+        DownloadManager manager=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+        if(manager!=null&&activeDownloadId>=0)manager.remove(activeDownloadId);
+        activeDownloadId=-1;if(activeDownloadFile!=null)activeDownloadFile.delete();
+        downloadDialog=null;downloadProgressBar=null;downloadProgressText=null;
+    }
+
+    private void verifyDownloadedUpdate(File apk,GitHubUpdateChecker.Release release){
+        try{
+            if(apk==null||release==null||!apk.isFile()||apk.length()==0)throw new IOException("The downloaded APK is empty or missing.");
+            long flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+            PackageInfo candidate=getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),(int)flags);
+            if(candidate==null)throw new IOException("Android couldn't read the downloaded APK.");
+            if(!getPackageName().equals(candidate.packageName))throw new IOException("This release contains a different app and can't update DocuVault.");
+            long code=packageVersionCode(candidate);
+            if(code!=release.versionCode||code<=installedVersionCode())throw new IOException("The APK version does not match the release information.");
+            PackageInfo installed=getPackageInfo(getPackageName(),flags);
+            if(!signingCertificates(installed).equals(signingCertificates(candidate)))throw new IOException("This APK was signed with a different certificate and can't update this installation.");
+            pendingInstallPath=apk.getAbsolutePath();
+            if(!canInstallPackages()){
+                new MaterialAlertDialogBuilder(this).setTitle("Allow DocuVault updates")
+                        .setMessage("Android needs your permission to let DocuVault open downloaded app updates. Enable “Allow from this source” on the next screen, then return here.")
+                        .setNegativeButton("Cancel",(dialog,which)->{pendingInstallPath=null;apk.delete();})
+                        .setPositiveButton("Open settings",(dialog,which)->{
+                            try{
+                                waitingForInstallPermission=true;
+                                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));
+                            }catch(ActivityNotFoundException error){
+                                waitingForInstallPermission=false;
+                                new MaterialAlertDialogBuilder(this).setTitle("Open Android settings")
+                                        .setMessage("Enable “Allow from this source” in Android Settings → Apps → DocuVault → Install unknown apps, then try again.")
+                                        .setPositiveButton("OK",null).show();
+                            }
+                        }).show();
+            }else installPendingUpdate();
+        }catch(Exception error){
+            android.util.Log.w("DocuVaultUpdates","Downloaded APK validation failed",error);
+            pendingInstallPath=null;if(apk!=null)apk.delete();
+            new MaterialAlertDialogBuilder(this).setTitle("Update couldn't be verified")
+                    .setMessage(error.getMessage()==null?"Download the update again from GitHub.":error.getMessage())
+                    .setPositiveButton("OK",null).show();
+        }
+    }
+
+    private boolean canInstallPackages(){return Build.VERSION.SDK_INT<26||getPackageManager().canRequestPackageInstalls();}
+    private void installPendingUpdate(){
+        if(pendingInstallPath==null)return;
+        File apk=new File(pendingInstallPath);
+        if(!apk.isFile()){pendingInstallPath=null;toast("The downloaded update file is no longer available.");return;}
+        try{
+            Uri uri=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".files",apk);
+            Intent install=new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
+                    .putExtra(Intent.EXTRA_RETURN_RESULT,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(install,INSTALL_UPDATE);
+            pendingInstallPath=null;
+        }catch(ActivityNotFoundException|IllegalArgumentException|SecurityException error){
+            android.util.Log.w("DocuVaultUpdates","Could not open Android package installer",error);
+            new MaterialAlertDialogBuilder(this).setTitle("Installer unavailable").setMessage("Android couldn't open the package installer. You can find the downloaded APK in DocuVault's app storage and try again.")
+                    .setPositiveButton("OK",null).show();
+        }
+    }
+
+    private long installedVersionCode(){try{return packageVersionCode(getPackageInfo(getPackageName(),0));}catch(Exception ignored){return 0;}}
+    private String installedVersionName(){try{String value=getPackageInfo(getPackageName(),0).versionName;return value==null?"unknown":value;}catch(Exception ignored){return "unknown";}}
+    private PackageInfo getPackageInfo(String name,long flags)throws PackageManager.NameNotFoundException{
+        if(Build.VERSION.SDK_INT>=33)return getPackageManager().getPackageInfo(name,PackageManager.PackageInfoFlags.of(flags));
+        return getPackageManager().getPackageInfo(name,(int)flags);
+    }
+    private long packageVersionCode(PackageInfo info){return Build.VERSION.SDK_INT>=28?info.getLongVersionCode():info.versionCode;}
+    private java.util.List<String> signingCertificates(PackageInfo info)throws Exception{
+        Signature[] signatures;
+        if(Build.VERSION.SDK_INT>=28&&info.signingInfo!=null)signatures=info.signingInfo.getApkContentsSigners();
+        else signatures=info.signatures;
+        if(signatures==null||signatures.length==0)throw new IOException("Android couldn't verify the APK signing certificate.");
+        java.util.List<String> hashes=new ArrayList<>();
+        for(Signature signature:signatures){byte[] digest=MessageDigest.getInstance("SHA-256").digest(signature.toByteArray());StringBuilder hex=new StringBuilder();for(byte value:digest)hex.append(String.format(Locale.ROOT,"%02x",value&0xff));hashes.add(hex.toString());}
+        Collections.sort(hashes);return hashes;
     }
 
     private String notificationStatus(){
@@ -989,7 +1248,7 @@ public class MainActivity extends AppCompatActivity {
             getPreferences(MODE_PRIVATE).edit().putInt("alarm_schedule_version",2).apply();rescheduleExpiryNotifications();
         }
     }
-    @Override protected void onResume(){super.onResume();if(isScreen("settings"))renderSettings();}
+    @Override protected void onResume(){super.onResume();if(isScreen("settings"))renderSettings();if(pendingUpdatePrompt!=null){GitHubUpdateChecker.Release release=pendingUpdatePrompt;pendingUpdatePrompt=null;showAvailableUpdate(release);}if(waitingForInstallPermission){waitingForInstallPermission=false;if(canInstallPackages())installPendingUpdate();else{pendingInstallPath=null;new MaterialAlertDialogBuilder(this).setTitle("Installation permission needed").setMessage("Allow DocuVault to install updates in Android settings, then check for the update again.").setPositiveButton("Got it",null).show();}}}
 
     private String storageUsage() {
         File dir = new File(getFilesDir(), "documents"); long bytes = folderSize(dir);
