@@ -2,43 +2,75 @@ package com.docuvault;
 
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.app.AlarmManager;
-import android.app.PendingIntent;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import com.docuvault.data.database.DocuVaultDatabase;
+import com.docuvault.reminder.ReminderPlan;
+import com.docuvault.reminder.ReminderScheduler;
 
+/** Shows due reminders, and restores alarms after a restart, app update or clock change. */
 public class ReminderReceiver extends BroadcastReceiver {
     private static final String CHANNEL_ID = "docuvault_reminders";
 
     @Override public void onReceive(Context context, Intent intent) {
-        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        Context app = context.getApplicationContext();
+        // Alarms carry no action; the system broadcasts declared in the manifest do.
+        boolean restore = intent.getAction() != null;
+        int code = intent.getIntExtra(ReminderScheduler.EXTRA_CODE, -1);
+        PendingResult result = goAsync();
+        DocuVaultDatabase.DATABASE_EXECUTOR.execute(() -> {
+            try {
+                if (restore) ReminderScheduler.sync(app);
+                else {
+                    ReminderScheduler.Item item = ReminderScheduler.deliver(app, code);
+                    if (item != null) show(app, item);
+                }
+            } catch (RuntimeException error) {
+                android.util.Log.w("DocuVaultReminders", "Could not process a reminder", error);
+            } finally {
+                result.finish();
+            }
+        });
+    }
+
+    private void show(Context context, ReminderScheduler.Item item) {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "DocuVault reminders", NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription("Dates you asked DocuVault to remind you about");
-            manager.createNotificationChannel(channel);
+            channel.setDescription("Expiry dates and reminders you added");
+            context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
         }
+        int days = ReminderPlan.daysUntil(item.date, System.currentTimeMillis());
+        String when = ReminderPlan.relativeDay(days);
+        String title, tab;
+        if ("document".equals(item.kind)) {
+            title = item.title + (days < 0 ? " expired " : " expires ") + when;
+            tab = "documents";
+        } else if ("warranty".equals(item.kind)) {
+            title = item.title + (days < 0 ? " warranty ended " : " warranty ends ") + when;
+            tab = "warranties";
+        } else {
+            title = item.title;
+            tab = "reminders";
+        }
+        String text = "reminder".equals(item.kind) ? "Due " + when : "Tap to check the details";
+        Intent open = new Intent(context, MainActivity.class).putExtra(MainActivity.EXTRA_OPEN_TAB, tab)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         NotificationCompat.Builder notification = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_vault)
-                .setContentTitle("DocuVault reminder")
-                .setContentText(intent.getStringExtra("title"))
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(PendingIntent.getActivity(context, item.code, open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setAutoCancel(true);
-        int id=intent.getIntExtra("id",1);
-        try { NotificationManagerCompat.from(context).notify(id, notification.build()); }
+                .setAutoCancel(true)
+                // Document names are not shown on a locked phone.
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE);
+        try { NotificationManagerCompat.from(context).notify(item.code, notification.build()); }
         catch (SecurityException ignored) { }
-        long expiry=intent.getLongExtra("expiry_at",0);int hours=intent.getIntExtra("interval_hours",0);
-        if(expiry>System.currentTimeMillis()&&hours>0){
-            long next=System.currentTimeMillis()+hours*60L*60L*1000L;
-            if(next<=expiry){
-                Intent again=new Intent(context,ReminderReceiver.class).putExtra("title",intent.getStringExtra("title")).putExtra("id",id).putExtra("expiry_at",expiry).putExtra("interval_hours",hours);
-                PendingIntent pending=PendingIntent.getBroadcast(context,id,again,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-                AlarmManager alarms=(AlarmManager)context.getSystemService(Context.ALARM_SERVICE);
-                if(alarms!=null)alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,pending);
-            }
-        }
     }
 }
