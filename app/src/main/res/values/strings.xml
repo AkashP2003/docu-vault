@@ -3,6 +3,7 @@
     <string name="home">Home</string>
     <string name="documents">Documents</string>
     <string name="warranties">Warranties</string>
-    <string name="upcoming">Upcoming</string>
+    <string name="reminders">Reminders</string>
     <string name="settings">Settings</string>
+    <string name="home_tagline">Your family’s documents, organized.</string>
 </resources>

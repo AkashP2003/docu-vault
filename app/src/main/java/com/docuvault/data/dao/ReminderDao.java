@@ -11,8 +11,6 @@ import java.util.List;
 @Dao
 public interface ReminderDao {
     @Query("SELECT * FROM reminders ORDER BY reminderDate ASC") LiveData<List<Reminder>> observeAll();
-    @Query("SELECT * FROM reminders") List<Reminder> getAll();
-    @Query("DELETE FROM reminders") void deleteAll();
     @Insert long insert(Reminder reminder);
     @Update void update(Reminder reminder);
     @Query("UPDATE reminders SET completed = :done WHERE id = :id") void setCompleted(long id, boolean done);

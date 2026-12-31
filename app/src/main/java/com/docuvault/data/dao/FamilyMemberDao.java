@@ -19,12 +19,6 @@ public interface FamilyMemberDao {
     @Query("SELECT COUNT(*) FROM family_members")
     int count();
 
-    @Query("SELECT * FROM family_members")
-    List<FamilyMember> getAll();
-
-    @Query("DELETE FROM family_members")
-    void deleteAll();
-
     @Insert
     long insert(FamilyMember member);
 
